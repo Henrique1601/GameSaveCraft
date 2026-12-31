@@ -1,0 +1,198 @@
+export interface DirectoryRule {
+  path_template: string;
+  include_globs: string[];
+  exclude_globs: string[];
+  recursive: boolean;
+}
+
+export interface RegistryRule {
+  hive: string;
+  key_path: string;
+  values: string[];
+}
+
+export interface GameRule {
+  id: string;
+  name: string;
+  is_official: boolean;
+  steam_id?: number | null;
+  gog_id?: number | null;
+  store_tags: string[];
+  directories: DirectoryRule[];
+  registry_keys: RegistryRule[];
+  backup_warning?: string | null;
+  restore_warning?: string | null;
+  install_dir?: string | null;
+}
+
+export interface ResolvedSavePath {
+  path: string;
+  template: string;
+  size_bytes: number;
+  file_count: number;
+  last_modified?: string | null;
+  is_junction: boolean;
+  junction_target?: string | null;
+  include_globs: string[];
+  exclude_globs: string[];
+  recursive: boolean;
+}
+
+export interface ResolvedRegistryKey {
+  hive: string;
+  key_path: string;
+  value_count: number;
+  values: string[];
+}
+
+export interface DetectedGame {
+  id: string;
+  name: string;
+  is_official: boolean;
+  store: string;
+  steam_id?: number | null;
+  total_size_bytes: number;
+  file_count: number;
+  last_modified?: string | null;
+  resolved_paths: ResolvedSavePath[];
+  resolved_registry: ResolvedRegistryKey[];
+  backup_warning?: string | null;
+  restore_warning?: string | null;
+  is_linked: boolean;
+  link_target?: string | null;
+  snapshot_count: number;
+  last_backup_at?: string | null;
+}
+
+export interface BackupSnapshot {
+  id: string;
+  game_id: string;
+  game_name: string;
+  created_at: string;
+  size_bytes: number;
+  compressed_size_bytes: number;
+  file_count: number;
+  registry_count: number;
+  archive_path: string;
+  sha256: string;
+  note?: string | null;
+  source: string;
+}
+
+export interface CloudProviderInfo {
+  id: string;
+  name: string;
+  path?: string | null;
+  detected: boolean;
+}
+
+export interface SyncLinkRecord {
+  id: string;
+  game_id: string;
+  game_name: string;
+  original_path: string;
+  cloud_path: string;
+  provider_name: string;
+  created_at: string;
+  status: string;
+}
+
+export interface DriveInfo {
+  mount_point: string;
+  label: string;
+  total_bytes: number;
+  available_bytes: number;
+}
+
+export interface InstalledGame {
+  id: string;
+  name: string;
+  store: string;
+  install_path: string;
+  size_bytes: number;
+  is_moved: boolean;
+  moved_target?: string | null;
+}
+
+export interface MovedGameRecord {
+  id: string;
+  name: string;
+  store: string;
+  original_path: string;
+  target_path: string;
+  moved_at: string;
+}
+
+export interface ScheduledTaskConfig {
+  id: string;
+  name: string;
+  enabled: boolean;
+  schedule_type: string;
+  time_hhmm: string;
+  interval_minutes: number;
+  days_of_week: string[];
+  all_detected: boolean;
+  game_ids: string[];
+  destination_dir?: string | null;
+  last_run_at?: string | null;
+}
+
+export interface AppSettings {
+  backup_dir: string;
+  compression_level: number;
+  max_snapshots_per_game: number;
+  portable_mode: boolean;
+  auto_scan_on_startup: boolean;
+  pre_restore_backup: boolean;
+  ignored_game_ids: string[];
+  manifest_url: string;
+  gameplay_interval_minutes: number;
+}
+
+export interface TaskLogEntry {
+  id: string;
+  timestamp: string;
+  category: string;
+  level: string;
+  title: string;
+  details: string;
+}
+
+export interface GsbaPreview {
+  archive_path: string;
+  file_count: number;
+  total_size_bytes: number;
+  detected_entries: string[];
+  sample_files: string[];
+}
+
+export interface ManifestStatus {
+  total_games: number;
+  source: string;
+  last_updated?: string | null;
+  cache_path: string;
+}
+
+export interface LauncherStatus {
+  steam_running: boolean;
+  epic_running: boolean;
+}
+
+export interface GameplayWatcherStatus {
+  active: boolean;
+  game_ids: string[];
+  game_names: string[];
+  interval_minutes: number;
+  last_check_at?: string | null;
+  backups_created: number;
+}
+
+export type ViewId =
+  | "dashboard"
+  | "backup"
+  | "restore"
+  | "synclink"
+  | "mover"
+  | "scheduled"
+  | "rules"
+  | "settings";
