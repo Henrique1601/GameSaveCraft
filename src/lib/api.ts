@@ -2,19 +2,26 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
   AppSettings,
+  AppUpdateInfo,
   BackupSnapshot,
   CloudProviderInfo,
+  CloudRelinkCandidate,
   DetectedGame,
   DriveInfo,
+  ExitWatcherStatus,
   GameRule,
   GameplayWatcherStatus,
+  GsbaBatchResult,
   GsbaPreview,
   InstalledGame,
   LauncherStatus,
   ManifestStatus,
   MovedGameRecord,
+  SaveProfile,
   ScheduledTaskConfig,
+  SnapshotFileDiff,
   SyncLinkRecord,
+  SyncToolStatus,
   TaskLogEntry,
 } from "../types";
 
@@ -24,7 +31,7 @@ export const isTauri = (): boolean =>
 async function safeInvoke<T>(cmd: string, args?: Record<string, unknown>, fallback?: T): Promise<T> {
   if (!isTauri()) {
     if (fallback !== undefined) return fallback;
-    throw new Error("Tauri desktop runtime is not active. Run GameSaveCraft desktop app to execute this action.");
+    throw new Error("Tauri desktop runtime is not active.");
   }
   return invoke<T>(cmd, args);
 }
@@ -40,6 +47,11 @@ const DEFAULT_SETTINGS: AppSettings = {
   manifest_url:
     "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/refs/heads/data/data/manifest.yaml",
   gameplay_interval_minutes: 5,
+  language: "pt-BR",
+  minimize_to_tray: true,
+  auto_backup_on_exit: false,
+  git_sync_remote: null,
+  rclone_remote: null,
 };
 
 export const api = {
@@ -55,16 +67,52 @@ export const api = {
   createBackups: (gameIds: string[], note?: string) =>
     safeInvoke<BackupSnapshot[]>("create_backups", { gameIds, note: note ?? null }),
   listSnapshots: () => safeInvoke<BackupSnapshot[]>("list_snapshots", undefined, []),
+  inspectSnapshotDiff: (snapshotId: string) =>
+    safeInvoke<SnapshotFileDiff[]>("inspect_snapshot_diff", { snapshotId }, []),
   restoreSnapshot: (snapshotId: string, createPreRestore?: boolean) =>
     safeInvoke<string>("restore_snapshot", {
       snapshotId,
       createPreRestore: createPreRestore ?? null,
     }),
+  restoreSnapshotSelective: (
+    snapshotId: string,
+    selectedEntries: string[],
+    createPreRestore?: boolean
+  ) =>
+    safeInvoke<string>("restore_snapshot_selective", {
+      snapshotId,
+      selectedEntries,
+      createPreRestore: createPreRestore ?? null,
+    }),
   deleteSnapshot: (snapshotId: string) =>
     safeInvoke<void>("delete_snapshot", { snapshotId }),
   inspectGsba: (path: string) => safeInvoke<GsbaPreview>("inspect_gsba", { path }),
-  importGsba: (path: string, targetDir?: string) =>
-    safeInvoke<string>("import_gsba", { path, targetDir: targetDir ?? null }),
+  importGsba: (path: string, targetDir?: string, convertToSnapshot = true) =>
+    safeInvoke<string>("import_gsba", {
+      path,
+      targetDir: targetDir ?? null,
+      convertToSnapshot,
+    }),
+  scanGsbaFolder: (folder: string) =>
+    safeInvoke<string[]>("scan_gsba_folder", { folder }, []),
+  importGsbaBatch: (
+    paths: string[],
+    targetDir?: string,
+    convertToSnapshots = true
+  ) =>
+    safeInvoke<GsbaBatchResult>("import_gsba_batch", {
+      paths,
+      targetDir: targetDir ?? null,
+      convertToSnapshots,
+    }),
+  listProfiles: (gameId?: string) =>
+    safeInvoke<SaveProfile[]>("list_profiles", { gameId: gameId ?? null }, []),
+  createProfile: (gameId: string, profileName: string) =>
+    safeInvoke<SaveProfile>("create_profile", { gameId, profileName }),
+  switchProfile: (profileId: string) =>
+    safeInvoke<string>("switch_profile", { profileId }),
+  deleteProfile: (profileId: string) =>
+    safeInvoke<void>("delete_profile", { profileId }),
   startGameplayBackup: (gameIds: string[], intervalMinutes: number) =>
     safeInvoke<GameplayWatcherStatus>("start_gameplay_backup", {
       gameIds,
@@ -80,9 +128,29 @@ export const api = {
       last_check_at: null,
       backups_created: 0,
     }),
+  startExitWatcher: () => safeInvoke<ExitWatcherStatus>("start_exit_watcher"),
+  stopExitWatcher: () => safeInvoke<ExitWatcherStatus>("stop_exit_watcher"),
+  getExitWatcherStatus: () =>
+    safeInvoke<ExitWatcherStatus>("get_exit_watcher_status", undefined, {
+      active: false,
+      watched_games_count: 0,
+      last_detected_game: null,
+      backups_created: 0,
+    }),
   detectCloudProviders: () =>
     safeInvoke<CloudProviderInfo[]>("detect_cloud_providers", undefined, []),
   listSyncLinks: () => safeInvoke<SyncLinkRecord[]>("list_sync_links", undefined, []),
+  scanCloudRelinkable: (cloudRoot: string) =>
+    safeInvoke<CloudRelinkCandidate[]>("scan_cloud_relinkable", { cloudRoot }, []),
+  checkSyncTools: () =>
+    safeInvoke<SyncToolStatus>("check_sync_tools", undefined, {
+      git_available: false,
+      rclone_available: false,
+    }),
+  syncWithGit: (remoteUrl: string) =>
+    safeInvoke<string>("sync_with_git", { remoteUrl }),
+  syncWithRclone: (remoteTarget: string) =>
+    safeInvoke<string>("sync_with_rclone", { remoteTarget }),
   linkGameSave: (
     gameId: string,
     gameName: string,
@@ -152,21 +220,31 @@ export const api = {
     safeInvoke<AppSettings>("save_settings", { settings }),
   getLogs: () => safeInvoke<TaskLogEntry[]>("get_logs", undefined, []),
   clearLogs: () => safeInvoke<void>("clear_logs"),
+  checkAppUpdate: () =>
+    safeInvoke<AppUpdateInfo>("check_app_update", undefined, {
+      current_version: "1.0.0",
+      latest_version: "1.0.0",
+      has_update: false,
+      release_url: "https://github.com/Henrique1601/GameSaveCraft/releases",
+      notes: "",
+    }),
   pickFolder: async (title = "Select Folder"): Promise<string | null> => {
     if (!isTauri()) return null;
     const selected = await open({ directory: true, multiple: false, title });
     return typeof selected === "string" ? selected : null;
   },
-  pickGsbaFile: async (): Promise<string | null> => {
-    if (!isTauri()) return null;
+  pickMultipleGsbaFiles: async (): Promise<string[]> => {
+    if (!isTauri()) return [];
     const selected = await open({
-      multiple: false,
-      title: "Select Legacy .gsba Backup Archive",
+      multiple: true,
+      title: "Select Legacy .gsba Backup Archive(s)",
       filters: [
         { name: "GameSave Manager Archive", extensions: ["gsba", "7z"] },
         { name: "All Files", extensions: ["*"] },
       ],
     });
-    return typeof selected === "string" ? selected : null;
+    if (Array.isArray(selected)) return selected;
+    if (typeof selected === "string") return [selected];
+    return [];
   },
 };

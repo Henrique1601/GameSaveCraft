@@ -1,49 +1,71 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Database,
   FolderOpen,
+  Gamepad2,
+  Grid,
   Link2,
+  List,
   Play,
+  Plus,
   RefreshCw,
   Search,
   ShieldCheck,
   Square,
+  Trash2,
+  UserCheck,
 } from "lucide-react";
+import { api } from "../lib/api";
 import { formatBytes, formatRelativeDate, storeBadgeClasses } from "../lib/format";
-import type { DetectedGame, GameplayWatcherStatus } from "../types";
+import type { DetectedGame, ExitWatcherStatus, GameplayWatcherStatus, SaveProfile } from "../types";
 
 interface BackupViewProps {
   games: DetectedGame[];
   watcher: GameplayWatcherStatus;
+  exitWatcher: ExitWatcherStatus;
   busy: boolean;
   onScan: () => void;
   onBackupSelected: (ids: string[], note?: string) => void;
   onStartWatcher: (ids: string[], intervalMinutes: number) => void;
   onStopWatcher: () => void;
+  onToggleExitWatcher: () => void;
+  onToast: (type: "success" | "error" | "info", text: string) => void;
 }
 
-const STORES = ["All", "Steam", "Epic", "GOG", "Custom"];
+const STORES = ["All", "Steam", "Epic", "GOG", "Emulator", "Custom"];
+
+function steamCoverUrl(steamId?: number | null): string | null {
+  if (!steamId) return null;
+  return `https://cdn.cloudflare.steamstatic.com/steam/apps/${steamId}/header.jpg`;
+}
 
 export function BackupView({
   games,
   watcher,
+  exitWatcher,
   busy,
   onScan,
   onBackupSelected,
   onStartWatcher,
   onStopWatcher,
+  onToggleExitWatcher,
+  onToast,
 }: BackupViewProps) {
   const [search, setSearch] = useState("");
   const [storeFilter, setStoreFilter] = useState("All");
+  const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [intervalMinutes, setIntervalMinutes] = useState(watcher.interval_minutes || 5);
   const [note, setNote] = useState("");
+  const [profiles, setProfiles] = useState<SaveProfile[]>([]);
+  const [profileName, setProfileName] = useState("");
 
   const filtered = useMemo(() => {
     return games.filter((g) => {
-      const matchStore = storeFilter === "All" || g.store.toLowerCase() === storeFilter.toLowerCase();
+      const matchStore =
+        storeFilter === "All" || g.store.toLowerCase() === storeFilter.toLowerCase();
       const matchSearch =
         !search.trim() || g.name.toLowerCase().includes(search.toLowerCase());
       return matchStore && matchSearch;
@@ -51,6 +73,14 @@ export function BackupView({
   }, [games, search, storeFilter]);
 
   const focused = games.find((g) => g.id === focusedId) ?? filtered[0] ?? null;
+
+  useEffect(() => {
+    if (!focused) {
+      setProfiles([]);
+      return;
+    }
+    void api.listProfiles(focused.id).then(setProfiles);
+  }, [focused?.id]);
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) =>
@@ -66,25 +96,78 @@ export function BackupView({
     }
   };
 
+  const handleCreateProfile = async () => {
+    if (!focused || !profileName.trim()) return;
+    try {
+      await api.createProfile(focused.id, profileName.trim());
+      setProfileName("");
+      setProfiles(await api.listProfiles(focused.id));
+      onToast("success", `Perfil salvo para ${focused.name}!`);
+    } catch (err) {
+      onToast("error", String(err));
+    }
+  };
+
+  const handleSwitchProfile = async (p: SaveProfile) => {
+    try {
+      const msg = await api.switchProfile(p.id);
+      onToast("success", `Perfil "${p.name}" ativado! ${msg}`);
+      onScan();
+    } catch (err) {
+      onToast("error", String(err));
+    }
+  };
+
+  const handleDeleteProfile = async (p: SaveProfile) => {
+    if (!focused) return;
+    try {
+      await api.deleteProfile(p.id);
+      setProfiles(await api.listProfiles(focused.id));
+      onToast("info", `Perfil "${p.name}" removido.`);
+    } catch (err) {
+      onToast("error", String(err));
+    }
+  };
+
   return (
     <div className="flex h-full flex-col overflow-hidden">
       {/* Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#242c40] px-7 py-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#242c40] px-7 py-4">
         <div>
-          <h2 className="text-xl font-bold text-white">Backup Saves</h2>
+          <h2 className="text-xl font-bold text-white">Backup de Saves</h2>
           <p className="text-xs text-slate-400">
-            {games.length} detected · {selectedIds.length} selected
+            {games.length} detectados · {selectedIds.length} selecionados
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search games..."
-              className="w-56 rounded-xl border border-[#242c40] bg-[#111520] py-2 pl-9 pr-3 text-sm text-white placeholder-slate-500 outline-none focus:border-indigo-500"
+              placeholder="Buscar jogos..."
+              className="w-52 rounded-xl border border-[#242c40] bg-[#111520] py-2 pl-9 pr-3 text-sm text-white placeholder-slate-500 outline-none focus:border-indigo-500"
             />
+          </div>
+          <div className="flex rounded-xl border border-[#242c40] bg-[#111520] p-0.5">
+            <button
+              onClick={() => setViewMode("list")}
+              className={`rounded-lg p-1.5 ${
+                viewMode === "list" ? "bg-indigo-600 text-white" : "text-slate-400"
+              }`}
+              title="Lista"
+            >
+              <List className="h-4 w-4" />
+            </button>
+            <button
+              onClick={() => setViewMode("grid")}
+              className={`rounded-lg p-1.5 ${
+                viewMode === "grid" ? "bg-indigo-600 text-white" : "text-slate-400"
+              }`}
+              title="Capas"
+            >
+              <Grid className="h-4 w-4" />
+            </button>
           </div>
           <button
             onClick={onScan}
@@ -119,33 +202,87 @@ export function BackupView({
           className="text-xs font-medium text-indigo-400 hover:text-indigo-300"
         >
           {selectedIds.length === filtered.length && filtered.length > 0
-            ? "Deselect All"
-            : "Select All"}
+            ? "Desmarcar Todos"
+            : "Selecionar Todos"}
         </button>
       </div>
 
-      {/* Split View: List + Details */}
+      {/* Split View: List/Grid + Details */}
       <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-12">
-        {/* Game List */}
         <div className="overflow-y-auto border-r border-[#242c40] p-4 lg:col-span-7">
           {filtered.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center gap-3 text-center text-slate-500">
               <ShieldCheck className="h-10 w-10 opacity-30" />
-              <p className="text-sm">No matching game saves detected.</p>
-              <p className="text-xs">
-                Click Rescan, sync the 15k+ Ludusavi manifest, or add a Custom Rule.
-              </p>
+              <p className="text-sm">Nenhum save encontrado neste filtro.</p>
+            </div>
+          ) : viewMode === "grid" ? (
+            <div className="grid grid-cols-2 gap-3 xl:grid-cols-3">
+              {filtered.map((g) => {
+                const checked = selectedIds.includes(g.id);
+                const cover = steamCoverUrl(g.steam_id);
+                const isFocused = focused?.id === g.id;
+                return (
+                  <div
+                    key={g.id}
+                    onClick={() => setFocusedId(g.id)}
+                    className={`group cursor-pointer overflow-hidden rounded-2xl border bg-[#111520] transition ${
+                      isFocused
+                        ? "border-indigo-500 ring-1 ring-indigo-500/40"
+                        : "border-[#242c40] hover:border-indigo-500/40"
+                    }`}
+                  >
+                    <div className="relative h-24 w-full overflow-hidden bg-gradient-to-br from-[#1e1b4b] to-[#090b10]">
+                      {cover ? (
+                        <img
+                          src={cover}
+                          alt={g.name}
+                          className="h-full w-full object-cover opacity-90 transition group-hover:scale-105"
+                          onError={(e) => {
+                            (e.currentTarget as HTMLImageElement).style.display = "none";
+                          }}
+                        />
+                      ) : (
+                        <div className="flex h-full items-center justify-center text-indigo-400/40">
+                          <Gamepad2 className="h-8 w-8" />
+                        </div>
+                      )}
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleSelect(g.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        className="absolute left-2 top-2 h-4 w-4 rounded accent-indigo-500"
+                      />
+                      <span
+                        className={`absolute right-2 top-2 rounded border px-1.5 py-0.5 text-[9px] font-semibold backdrop-blur ${storeBadgeClasses(
+                          g.store
+                        )}`}
+                      >
+                        {g.store}
+                      </span>
+                    </div>
+                    <div className="p-2.5">
+                      <div className="truncate text-xs font-semibold text-white">{g.name}</div>
+                      <div className="mt-1 flex justify-between text-[10px] text-slate-400">
+                        <span>{g.file_count} files</span>
+                        <span className="font-mono-path">{formatBytes(g.total_size_bytes)}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <div className="space-y-1.5">
               {filtered.map((g) => {
                 const checked = selectedIds.includes(g.id);
                 const isFocused = focused?.id === g.id;
+                const cover = steamCoverUrl(g.steam_id);
                 return (
                   <div
                     key={g.id}
                     onClick={() => setFocusedId(g.id)}
-                    className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3.5 py-3 transition ${
+                    className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 transition ${
                       isFocused
                         ? "border-indigo-500/40 bg-[#181e2e]"
                         : "border-transparent bg-[#111520] hover:border-[#242c40] hover:bg-[#151b29]"
@@ -156,8 +293,24 @@ export function BackupView({
                       checked={checked}
                       onChange={() => toggleSelect(g.id)}
                       onClick={(e) => e.stopPropagation()}
-                      className="h-4 w-4 rounded border-slate-600 bg-slate-800 accent-indigo-500"
+                      className="h-4 w-4 rounded accent-indigo-500"
                     />
+                    <div className="h-9 w-16 shrink-0 overflow-hidden rounded-lg bg-[#1e1b4b]/60">
+                      {cover ? (
+                        <img
+                          src={cover}
+                          alt={g.name}
+                          className="h-full w-full object-cover"
+                          onError={(e) => {
+                            (e.currentTarget as HTMLImageElement).style.display = "none";
+                          }}
+                        />
+                      ) : (
+                        <div className="flex h-full items-center justify-center text-indigo-300/40">
+                          <Gamepad2 className="h-4 w-4" />
+                        </div>
+                      )}
+                    </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <span className="truncate text-sm font-semibold text-white">{g.name}</span>
@@ -184,11 +337,9 @@ export function BackupView({
                       </div>
                       <div className="mt-0.5 flex items-center gap-3 text-[11px] text-slate-400">
                         <span>{g.file_count} files</span>
-                        <span>Last modified {formatRelativeDate(g.last_modified)}</span>
+                        <span>{formatRelativeDate(g.last_modified)}</span>
                         {g.snapshot_count > 0 && (
-                          <span className="text-emerald-400">
-                            {g.snapshot_count} snapshot(s)
-                          </span>
+                          <span className="text-emerald-400">{g.snapshot_count} snapshot(s)</span>
                         )}
                       </div>
                     </div>
@@ -202,14 +353,24 @@ export function BackupView({
           )}
         </div>
 
-        {/* Details Inspector */}
+        {/* Details Inspector + Save Profiles */}
         <div className="overflow-y-auto bg-[#0d1018] p-5 lg:col-span-5">
           {!focused ? (
             <div className="flex h-full items-center justify-center text-sm text-slate-500">
-              Select a game to inspect its save paths and registry keys.
+              Selecione um jogo para ver detalhes e perfis.
             </div>
           ) : (
             <div className="space-y-4">
+              {steamCoverUrl(focused.steam_id) && (
+                <img
+                  src={steamCoverUrl(focused.steam_id)!}
+                  alt={focused.name}
+                  className="h-28 w-full rounded-xl object-cover shadow-lg"
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).style.display = "none";
+                  }}
+                />
+              )}
               <div>
                 <div className="flex items-center gap-2">
                   <h3 className="text-lg font-bold text-white">{focused.name}</h3>
@@ -222,15 +383,15 @@ export function BackupView({
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-slate-400">
-                  {focused.is_official ? "Official Manifest Entry" : "Custom User Rule"} · Last
-                  backup: {formatRelativeDate(focused.last_backup_at)}
+                  {focused.is_official ? "Regra Oficial" : "Regra Customizada"} · Último backup:{" "}
+                  {formatRelativeDate(focused.last_backup_at)}
                 </p>
               </div>
 
               {(focused.backup_warning || focused.restore_warning) && (
                 <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
                   <div className="flex items-center gap-1.5 font-semibold">
-                    <AlertTriangle className="h-3.5 w-3.5" /> Warning
+                    <AlertTriangle className="h-3.5 w-3.5" /> Aviso
                   </div>
                   {focused.backup_warning && <p className="mt-1">{focused.backup_warning}</p>}
                   {focused.restore_warning && <p className="mt-1">{focused.restore_warning}</p>}
@@ -239,8 +400,7 @@ export function BackupView({
 
               <div>
                 <h4 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  <FolderOpen className="h-3.5 w-3.5" /> Detected Directories (
-                  {focused.resolved_paths.length})
+                  <FolderOpen className="h-3.5 w-3.5" /> Diretórios ({focused.resolved_paths.length})
                 </h4>
                 <div className="space-y-2">
                   {focused.resolved_paths.map((sp, i) => (
@@ -264,42 +424,71 @@ export function BackupView({
                 </div>
               </div>
 
-              {focused.resolved_registry.length > 0 && (
-                <div>
-                  <h4 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    <Database className="h-3.5 w-3.5" /> Registry Keys (
-                    {focused.resolved_registry.length})
-                  </h4>
-                  <div className="space-y-2">
-                    {focused.resolved_registry.map((rk, i) => (
+              {/* Save Profiles */}
+              <div className="rounded-xl border border-[#242c40] bg-[#111520] p-3.5">
+                <h4 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-indigo-300">
+                  <UserCheck className="h-3.5 w-3.5" /> Perfis de Save ({profiles.length})
+                </h4>
+                <div className="flex gap-2">
+                  <input
+                    value={profileName}
+                    onChange={(e) => setProfileName(e.target.value)}
+                    placeholder="Ex.: Run Vanilla / Com Mods"
+                    className="flex-1 rounded-lg border border-[#242c40] bg-[#090b10] px-2.5 py-1.5 text-xs text-white outline-none focus:border-indigo-500"
+                  />
+                  <button
+                    onClick={handleCreateProfile}
+                    disabled={!profileName.trim()}
+                    className="flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-40"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Salvar
+                  </button>
+                </div>
+                {profiles.length > 0 && (
+                  <div className="mt-2.5 space-y-1.5">
+                    {profiles.map((p) => (
                       <div
-                        key={i}
-                        className="rounded-xl border border-[#242c40] bg-[#111520] p-3 text-xs"
+                        key={p.id}
+                        className="flex items-center justify-between rounded-lg border border-[#242c40] bg-[#0d1018] px-2.5 py-1.5 text-xs"
                       >
-                        <div className="font-mono-path break-all text-violet-300">
-                          {rk.hive}\{rk.key_path}
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold text-slate-200">{p.name}</div>
+                          <div className="text-[10px] text-slate-500">
+                            {p.file_count} files · {formatBytes(p.size_bytes)}
+                          </div>
                         </div>
-                        <div className="mt-1 text-[11px] text-slate-500">
-                          {rk.value_count} value(s)
+                        <div className="flex gap-1.5">
+                          <button
+                            onClick={() => handleSwitchProfile(p)}
+                            className="rounded bg-emerald-600/90 px-2 py-1 text-[10px] font-semibold text-white hover:bg-emerald-500"
+                          >
+                            Ativar
+                          </button>
+                          <button
+                            onClick={() => handleDeleteProfile(p)}
+                            className="rounded p-1 text-slate-400 hover:text-red-300"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
                         </div>
                       </div>
                     ))}
                   </div>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           )}
         </div>
       </div>
 
-      {/* Bottom Action Bar + Gameplay Backup Watcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#242c40] bg-[#0d1018] px-7 py-3.5">
-        <div className="flex flex-wrap items-center gap-2.5">
+      {/* Bottom Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#242c40] bg-[#0d1018] px-7 py-3">
+        <div className="flex flex-wrap items-center gap-2">
           <input
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder="Optional snapshot note..."
-            className="w-52 rounded-xl border border-[#242c40] bg-[#111520] px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-indigo-500"
+            placeholder="Nota opcional..."
+            className="w-44 rounded-xl border border-[#242c40] bg-[#111520] px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-indigo-500"
           />
           <button
             onClick={() => {
@@ -307,44 +496,56 @@ export function BackupView({
               setNote("");
             }}
             disabled={busy || selectedIds.length === 0}
-            className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+            className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
           >
             <ShieldCheck className="h-4 w-4" />
-            Backup Selected ({selectedIds.length})
+            Backup ({selectedIds.length})
           </button>
         </div>
 
-        {/* Gameplay Backup Mode */}
-        <div className="flex items-center gap-2 rounded-xl border border-[#242c40] bg-[#111520] px-3 py-1.5">
-          <span className="text-xs font-medium text-slate-400">Gameplay Backup</span>
-          <select
-            value={intervalMinutes}
-            onChange={(e) => setIntervalMinutes(Number(e.target.value))}
-            disabled={watcher.active}
-            className="rounded-lg border border-[#242c40] bg-[#090b10] px-2 py-1 text-xs text-white outline-none"
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={onToggleExitWatcher}
+            className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+              exitWatcher.active
+                ? "border-indigo-500/50 bg-indigo-500/20 text-indigo-200"
+                : "border-[#242c40] bg-[#111520] text-slate-400 hover:text-slate-200"
+            }`}
           >
-            <option value={1}>1 min</option>
-            <option value={5}>5 min</option>
-            <option value={10}>10 min</option>
-            <option value={15}>15 min</option>
-            <option value={30}>30 min</option>
-          </select>
-          {watcher.active ? (
-            <button
-              onClick={onStopWatcher}
-              className="flex items-center gap-1.5 rounded-lg bg-red-600/90 px-3 py-1 text-xs font-semibold text-white hover:bg-red-500"
+            {exitWatcher.active ? "● Auto-Backup ao Sair ON" : "Auto-Backup ao Sair OFF"}
+          </button>
+
+          <div className="flex items-center gap-2 rounded-xl border border-[#242c40] bg-[#111520] px-2.5 py-1.5">
+            <span className="text-[11px] text-slate-400">Timer</span>
+            <select
+              value={intervalMinutes}
+              onChange={(e) => setIntervalMinutes(Number(e.target.value))}
+              disabled={watcher.active}
+              className="rounded border border-[#242c40] bg-[#090b10] px-1.5 py-0.5 text-xs text-white outline-none"
             >
-              <Square className="h-3 w-3" /> Stop
-            </button>
-          ) : (
-            <button
-              onClick={() => onStartWatcher(selectedIds, intervalMinutes)}
-              disabled={selectedIds.length === 0}
-              className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-40"
-            >
-              <Play className="h-3 w-3" /> Watch
-            </button>
-          )}
+              <option value={1}>1m</option>
+              <option value={5}>5m</option>
+              <option value={10}>10m</option>
+              <option value={15}>15m</option>
+              <option value={30}>30m</option>
+            </select>
+            {watcher.active ? (
+              <button
+                onClick={onStopWatcher}
+                className="flex items-center gap-1 rounded-lg bg-red-600/90 px-2.5 py-1 text-xs font-semibold text-white"
+              >
+                <Square className="h-3 w-3" /> Stop
+              </button>
+            ) : (
+              <button
+                onClick={() => onStartWatcher(selectedIds, intervalMinutes)}
+                disabled={selectedIds.length === 0}
+                className="flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-40"
+              >
+                <Play className="h-3 w-3" /> Watch
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

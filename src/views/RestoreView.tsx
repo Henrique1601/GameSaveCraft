@@ -1,52 +1,110 @@
 import { useState } from "react";
 import {
   ArchiveRestore,
+  CheckCircle2,
   FileArchive,
+  FileDiff,
+  FolderOpen,
   FolderUp,
   Hash,
   ShieldAlert,
   Trash2,
+  X,
+  XCircle,
 } from "lucide-react";
 import { api } from "../lib/api";
 import { formatBytes, formatDateTime } from "../lib/format";
-import type { BackupSnapshot, GsbaPreview } from "../types";
+import type { BackupSnapshot, GsbaBatchResult, SnapshotFileDiff } from "../types";
 
 interface RestoreViewProps {
   snapshots: BackupSnapshot[];
   busy: boolean;
   onRestore: (snapshotId: string, createSafety: boolean) => void;
   onDelete: (snapshotId: string) => void;
+  onRefresh: () => void;
   onToast: (type: "success" | "error" | "info", text: string) => void;
 }
 
-export function RestoreView({ snapshots, busy, onRestore, onDelete, onToast }: RestoreViewProps) {
+export function RestoreView({
+  snapshots,
+  busy,
+  onRestore,
+  onDelete,
+  onRefresh,
+  onToast,
+}: RestoreViewProps) {
   const [createSafety, setCreateSafety] = useState(true);
+  const [convertToSnapshots, setConvertToSnapshots] = useState(true);
   const [search, setSearch] = useState("");
-  const [gsbaPreview, setGsbaPreview] = useState<GsbaPreview | null>(null);
+  const [batchResult, setBatchResult] = useState<GsbaBatchResult | null>(null);
+  const [importing, setImporting] = useState(false);
+
+  // Diff Modal state
+  const [diffSnapshot, setDiffSnapshot] = useState<BackupSnapshot | null>(null);
+  const [diffEntries, setDiffEntries] = useState<SnapshotFileDiff[]>([]);
+  const [selectedDiffEntries, setSelectedDiffEntries] = useState<string[]>([]);
 
   const filtered = snapshots.filter(
-    (s) =>
-      !search.trim() || s.game_name.toLowerCase().includes(search.toLowerCase())
+    (s) => !search.trim() || s.game_name.toLowerCase().includes(search.toLowerCase())
   );
 
-  const handlePickGsba = async () => {
+  const runBatchImport = async (paths: string[]) => {
+    if (paths.length === 0) return;
+    setImporting(true);
+    setBatchResult(null);
     try {
-      const path = await api.pickGsbaFile();
-      if (!path) return;
-      const preview = await api.inspectGsba(path);
-      setGsbaPreview(preview);
+      const res = await api.importGsbaBatch(paths, undefined, convertToSnapshots);
+      setBatchResult(res);
+      onToast(
+        res.failed === 0 ? "success" : "info",
+        `Lote finalizado: ${res.succeeded}/${res.total} importados (${res.failed} falha(s)).`
+      );
+      onRefresh();
+    } catch (err) {
+      onToast("error", String(err));
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const handleImportFiles = async () => {
+    const paths = await api.pickMultipleGsbaFiles();
+    await runBatchImport(paths);
+  };
+
+  const handleImportFolder = async () => {
+    const folder = await api.pickFolder("Selecione a pasta com arquivos .gsba");
+    if (!folder) return;
+    const found = await api.scanGsbaFolder(folder);
+    if (found.length === 0) {
+      onToast("info", "Nenhum arquivo .gsba ou .7z encontrado nessa pasta.");
+      return;
+    }
+    await runBatchImport(found);
+  };
+
+  const handleOpenDiff = async (snap: BackupSnapshot) => {
+    try {
+      const diffs = await api.inspectSnapshotDiff(snap.id);
+      setDiffSnapshot(snap);
+      setDiffEntries(diffs);
+      setSelectedDiffEntries(diffs.map((d) => d.archive_entry));
     } catch (err) {
       onToast("error", String(err));
     }
   };
 
-  const handleExtractGsba = async () => {
-    if (!gsbaPreview) return;
+  const handleSelectiveRestore = async () => {
+    if (!diffSnapshot || selectedDiffEntries.length === 0) return;
     try {
-      const dest = await api.pickFolder("Select Extract Folder (Cancel for default)");
-      const msg = await api.importGsba(gsbaPreview.archive_path, dest ?? undefined);
+      const msg = await api.restoreSnapshotSelective(
+        diffSnapshot.id,
+        selectedDiffEntries,
+        createSafety
+      );
       onToast("success", msg);
-      setGsbaPreview(null);
+      setDiffSnapshot(null);
+      onRefresh();
     } catch (err) {
       onToast("error", String(err));
     }
@@ -56,9 +114,9 @@ export function RestoreView({ snapshots, busy, onRestore, onDelete, onToast }: R
     <div className="space-y-6 p-7">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-white">Restore & Legacy Import</h2>
+          <h2 className="text-2xl font-bold text-white">Restaurar & Importar .gsba</h2>
           <p className="mt-1 text-sm text-slate-400">
-            Verify SHA-256 checksums, restore versioned snapshots, or import old `.gsba` archives.
+            Verifique SHA-256, faça diff seletivo por arquivo ou importe lotes legados `.gsba`.
           </p>
         </div>
         <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-[#242c40] bg-[#111520] px-3.5 py-2 text-xs text-slate-300">
@@ -68,11 +126,11 @@ export function RestoreView({ snapshots, busy, onRestore, onDelete, onToast }: R
             onChange={(e) => setCreateSafety(e.target.checked)}
             className="accent-indigo-500"
           />
-          Auto pre-restore safety snapshot
+          Backup de segurança antes de restaurar
         </label>
       </div>
 
-      {/* Legacy .gsba Import Card */}
+      {/* Batch .gsba Import Card */}
       <div className="rounded-2xl border border-indigo-500/30 bg-gradient-to-r from-[#121628] to-[#111520] p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-start gap-3.5">
@@ -81,55 +139,75 @@ export function RestoreView({ snapshots, busy, onRestore, onDelete, onToast }: R
             </div>
             <div>
               <h3 className="text-sm font-semibold text-white">
-                Import GameSave Manager (.gsba / .7z)
+                Importar GameSave Manager (.gsba / .7z) em Lote
               </h3>
               <p className="mt-0.5 text-xs text-slate-400">
-                Built-in pure-Rust 7z inspector & extractor — zero external `7z.exe` required.
+                Multi-engine automático: ZIP + sevenz-rust + Windows bsdtar + 7z CLI fallback.
               </p>
+              <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-xs text-indigo-200">
+                <input
+                  type="checkbox"
+                  checked={convertToSnapshots}
+                  onChange={(e) => setConvertToSnapshots(e.target.checked)}
+                  className="accent-indigo-500"
+                />
+                Converter automaticamente para snapshots do GameSaveCraft
+              </label>
             </div>
           </div>
-          <button
-            onClick={handlePickGsba}
-            className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500"
-          >
-            <FolderUp className="h-4 w-4" />
-            Open .gsba Archive
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={handleImportFiles}
+              disabled={importing}
+              className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+            >
+              <FolderUp className="h-4 w-4" />
+              {importing ? "Importando..." : "Selecionar Arquivo(s)"}
+            </button>
+            <button
+              onClick={handleImportFolder}
+              disabled={importing}
+              className="flex items-center gap-2 rounded-xl border border-indigo-500/40 bg-[#181e2e] px-4 py-2 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/20 disabled:opacity-50"
+            >
+              <FolderOpen className="h-4 w-4" />
+              Importar Pasta
+            </button>
+          </div>
         </div>
 
-        {gsbaPreview && (
-          <div className="mt-4 rounded-xl border border-[#242c40] bg-[#090b10] p-4 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="font-mono-path text-slate-200">{gsbaPreview.archive_path}</div>
-              <div className="text-emerald-400">
-                {gsbaPreview.file_count} files · {formatBytes(gsbaPreview.total_size_bytes)}
-              </div>
+        {batchResult && (
+          <div className="mt-4 space-y-2 rounded-xl border border-[#242c40] bg-[#090b10] p-4 text-xs">
+            <div className="flex items-center justify-between font-semibold">
+              <span className="text-white">Resultado do Lote</span>
+              <span className="text-emerald-400">
+                {batchResult.succeeded} OK · {batchResult.failed} falha(s) / {batchResult.total}
+              </span>
             </div>
-            {gsbaPreview.detected_entries.length > 0 && (
-              <div className="mt-2.5 flex flex-wrap gap-1.5">
-                {gsbaPreview.detected_entries.map((entry) => (
-                  <span
-                    key={entry}
-                    className="rounded-md bg-[#181e2e] px-2 py-0.5 text-[11px] text-slate-300"
-                  >
-                    {entry}
-                  </span>
-                ))}
-              </div>
-            )}
-            <div className="mt-3 flex justify-end gap-2">
-              <button
-                onClick={() => setGsbaPreview(null)}
-                className="rounded-lg border border-[#242c40] px-3 py-1.5 text-slate-300 hover:bg-[#181e2e]"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleExtractGsba}
-                className="rounded-lg bg-emerald-600 px-3.5 py-1.5 font-semibold text-white hover:bg-emerald-500"
-              >
-                Extract & Import
-              </button>
+            <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+              {batchResult.items.map((item, idx) => (
+                <div
+                  key={idx}
+                  className="flex items-start gap-2 rounded-lg border border-[#1e2638] bg-[#0d1018] px-3 py-2"
+                >
+                  {item.success ? (
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  ) : (
+                    <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-400" />
+                  )}
+                  <div className="min-w-0">
+                    <div className="font-mono-path truncate text-[11px] text-slate-200">
+                      {item.path}
+                    </div>
+                    <div
+                      className={`mt-0.5 text-[11px] ${
+                        item.success ? "text-emerald-300/80" : "text-red-300/90"
+                      }`}
+                    >
+                      {item.message}
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         )}
@@ -139,12 +217,12 @@ export function RestoreView({ snapshots, busy, onRestore, onDelete, onToast }: R
       <div className="rounded-2xl border border-[#242c40] bg-[#111520] p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-sm font-semibold text-white">
-            Snapshot History ({filtered.length})
+            Histórico de Snapshots ({filtered.length})
           </h3>
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter by game name..."
+            placeholder="Filtrar por nome..."
             className="w-60 rounded-xl border border-[#242c40] bg-[#090b10] px-3 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-indigo-500"
           />
         </div>
@@ -152,8 +230,7 @@ export function RestoreView({ snapshots, busy, onRestore, onDelete, onToast }: R
         {filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 py-12 text-center text-slate-500">
             <ShieldAlert className="h-9 w-9 opacity-30" />
-            <p className="text-sm">No snapshots saved yet.</p>
-            <p className="text-xs">Head to Backup Saves to create your first snapshot.</p>
+            <p className="text-sm">Nenhum snapshot salvo ainda.</p>
           </div>
         ) : (
           <div className="space-y-2.5">
@@ -168,9 +245,7 @@ export function RestoreView({ snapshots, busy, onRestore, onDelete, onToast }: R
                     <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-indigo-300">
                       {s.source}
                     </span>
-                    {s.note && (
-                      <span className="truncate text-xs text-slate-400">“{s.note}”</span>
-                    )}
+                    {s.note && <span className="truncate text-xs text-slate-400">“{s.note}”</span>}
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
                     <span>{formatDateTime(s.created_at)}</span>
@@ -178,24 +253,29 @@ export function RestoreView({ snapshots, busy, onRestore, onDelete, onToast }: R
                       {s.file_count} files · {formatBytes(s.compressed_size_bytes)} zipped (
                       {formatBytes(s.size_bytes)} raw)
                     </span>
-                    <span className="font-mono-path inline-flex items-center gap-1 text-slate-500">
+                    <span className="font-mono-path inline-flex items-center gap-1">
                       <Hash className="h-3 w-3" /> {s.sha256.slice(0, 10)}
                     </span>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
+                    onClick={() => handleOpenDiff(s)}
+                    className="flex items-center gap-1.5 rounded-xl border border-[#242c40] bg-[#111520] px-3 py-2 text-xs font-medium text-slate-200 hover:bg-[#181e2e]"
+                  >
+                    <FileDiff className="h-3.5 w-3.5 text-indigo-400" /> Diff
+                  </button>
+                  <button
                     onClick={() => onRestore(s.id, createSafety)}
                     disabled={busy}
                     className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
                   >
-                    <ArchiveRestore className="h-3.5 w-3.5" /> Restore
+                    <ArchiveRestore className="h-3.5 w-3.5" /> Restaurar
                   </button>
                   <button
                     onClick={() => onDelete(s.id)}
                     disabled={busy}
-                    className="rounded-xl border border-[#242c40] p-2 text-slate-400 transition hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50"
-                    title="Delete snapshot"
+                    className="rounded-xl border border-[#242c40] p-2 text-slate-400 transition hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -205,6 +285,103 @@ export function RestoreView({ snapshots, busy, onRestore, onDelete, onToast }: R
           </div>
         )}
       </div>
+
+      {/* Diff & Selective Restore Modal */}
+      {diffSnapshot && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm"
+          onClick={() => setDiffSnapshot(null)}
+        >
+          <div
+            className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#2d374e] bg-[#0f131d] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#242c40] px-5 py-4">
+              <div>
+                <h3 className="text-base font-bold text-white">
+                  Diff & Restauração Seletiva — {diffSnapshot.game_name}
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {selectedDiffEntries.length}/{diffEntries.length} arquivo(s) selecionados
+                </p>
+              </div>
+              <button
+                onClick={() => setDiffSnapshot(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-[#181e2e] hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-1.5 overflow-y-auto p-4 text-xs">
+              {diffEntries.map((d) => {
+                const checked = selectedDiffEntries.includes(d.archive_entry);
+                const badge =
+                  d.status === "modified"
+                    ? "bg-amber-500/15 text-amber-300"
+                    : d.status === "missing_on_disk"
+                    ? "bg-red-500/15 text-red-300"
+                    : "bg-emerald-500/15 text-emerald-300";
+                return (
+                  <label
+                    key={d.archive_entry}
+                    className="flex cursor-pointer items-center gap-3 rounded-xl border border-[#242c40] bg-[#111520] px-3 py-2"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setSelectedDiffEntries((prev) =>
+                          prev.includes(d.archive_entry)
+                            ? prev.filter((x) => x !== d.archive_entry)
+                            : [...prev, d.archive_entry]
+                        )
+                      }
+                      className="accent-indigo-500"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="font-mono-path truncate text-slate-200">{d.target_path}</div>
+                      <div className="text-[10px] text-slate-500">
+                        Archive: {formatBytes(d.archive_size)} · Disco:{" "}
+                        {d.disk_size != null ? formatBytes(d.disk_size) : "ausente"}
+                      </div>
+                    </div>
+                    <span className={`rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${badge}`}>
+                      {d.status === "missing_on_disk"
+                        ? "Ausente"
+                        : d.status === "modified"
+                        ? "Modificado"
+                        : "Igual"}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between border-t border-[#242c40] px-5 py-3.5">
+              <button
+                onClick={() =>
+                  setSelectedDiffEntries(
+                    selectedDiffEntries.length === diffEntries.length
+                      ? []
+                      : diffEntries.map((d) => d.archive_entry)
+                  )
+                }
+                className="text-xs font-medium text-indigo-400 hover:text-indigo-300"
+              >
+                Alternar todos
+              </button>
+              <button
+                onClick={handleSelectiveRestore}
+                disabled={selectedDiffEntries.length === 0}
+                className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-40"
+              >
+                Restaurar Selecionados ({selectedDiffEntries.length})
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

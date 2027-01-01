@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { CommandPalette } from "./components/CommandPalette";
 import { Sidebar } from "./components/Sidebar";
 import { ToastContainer, type ToastMessage } from "./components/Toast";
 import { api, isTauri } from "./lib/api";
+import { getTranslations } from "./lib/i18n";
 import type {
   AppSettings,
   BackupSnapshot,
   CloudProviderInfo,
   DetectedGame,
   DriveInfo,
+  ExitWatcherStatus,
   GameRule,
   GameplayWatcherStatus,
   InstalledGame,
@@ -32,6 +35,7 @@ import { SyncLinkView } from "./views/SyncLinkView";
 export function App() {
   const [view, setView] = useState<ViewId>("dashboard");
   const [busy, setBusy] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const [manifest, setManifest] = useState<ManifestStatus | null>(null);
@@ -58,18 +62,26 @@ export function App() {
     last_check_at: null,
     backups_created: 0,
   });
+  const [exitWatcher, setExitWatcher] = useState<ExitWatcherStatus>({
+    active: false,
+    watched_games_count: 0,
+    last_detected_game: null,
+    backups_created: 0,
+  });
+
+  const t = getTranslations(settings?.language);
 
   const pushToast = useCallback((type: "success" | "error" | "info", text: string) => {
     const id = `${Date.now()}-${Math.random()}`;
     setToasts((prev) => [...prev.slice(-3), { id, type, text }]);
     setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
+      setToasts((prev) => prev.filter((item) => item.id !== id));
     }, 4500);
   }, []);
 
   const refreshAll = useCallback(async () => {
     try {
-      const [m, s, snaps, prov, links, dr, ln, moved, tasks, rules, lgs, w] =
+      const [m, s, snaps, prov, links, dr, ln, moved, tasks, rules, lgs, w, ew] =
         await Promise.all([
           api.getManifestStatus(),
           api.getSettings(),
@@ -83,6 +95,7 @@ export function App() {
           api.listCustomRules(),
           api.getLogs(),
           api.getGameplayStatus(),
+          api.getExitWatcherStatus(),
         ]);
       setManifest(m);
       setSettings(s);
@@ -96,6 +109,7 @@ export function App() {
       setCustomRules(rules);
       setLogs(lgs);
       setWatcher(w);
+      setExitWatcher(ew);
     } catch (err) {
       pushToast("error", String(err));
     }
@@ -114,7 +128,7 @@ export function App() {
       setInstalledGames(installed);
       setLaunchers(ln);
       setDrives(dr);
-      pushToast("info", `Scan complete: ${games.length} save(s) detected.`);
+      pushToast("info", `Scan concluído: ${games.length} save(s) detectado(s).`);
     } catch (err) {
       pushToast("error", String(err));
     } finally {
@@ -122,55 +136,83 @@ export function App() {
     }
   }, [pushToast]);
 
+  const handleBackupSelected = useCallback(
+    async (ids: string[], note?: string) => {
+      if (ids.length === 0) return;
+      setBusy(true);
+      try {
+        const created = await api.createBackups(ids, note);
+        pushToast("success", `${created.length} snapshot(s) criado(s)!`);
+        await refreshAll();
+        setDetectedGames(await api.scanGames());
+      } catch (err) {
+        pushToast("error", String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [pushToast, refreshAll]
+  );
+
+  const handleBackupAll = useCallback(() => {
+    void handleBackupSelected(
+      detectedGames.map((g) => g.id),
+      "Full PC backup"
+    );
+  }, [detectedGames, handleBackupSelected]);
+
   useEffect(() => {
     void refreshAll().then(() => {
       void handleScan();
     });
   }, [refreshAll, handleScan]);
 
+  // Ctrl+K Command Palette shortcut
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      } else if (e.key === "Escape") {
+        setPaletteOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Backend events
   useEffect(() => {
     if (!isTauri()) return;
-    const unlisten = listen<GameplayWatcherStatus>("gameplay-backup-event", (event) => {
+    const u1 = listen<GameplayWatcherStatus>("gameplay-backup-event", (event) => {
       setWatcher(event.payload);
       void api.listSnapshots().then(setSnapshots);
       void api.getLogs().then(setLogs);
     });
+    const u2 = listen<ExitWatcherStatus>("exit-watcher-event", (event) => {
+      setExitWatcher(event.payload);
+      void api.listSnapshots().then(setSnapshots);
+      void api.getLogs().then(setLogs);
+      if (event.payload.last_detected_game) {
+        pushToast("success", `Auto-backup criado ao fechar ${event.payload.last_detected_game}!`);
+      }
+    });
+    const u3 = listen("tray-backup-all", () => {
+      void handleBackupAll();
+    });
     return () => {
-      void unlisten.then((fn) => fn());
+      void u1.then((fn) => fn());
+      void u2.then((fn) => fn());
+      void u3.then((fn) => fn());
     };
-  }, []);
-
-  const handleBackupSelected = async (ids: string[], note?: string) => {
-    if (ids.length === 0) return;
-    setBusy(true);
-    try {
-      const created = await api.createBackups(ids, note);
-      pushToast("success", `Created ${created.length} verified snapshot(s)!`);
-      await refreshAll();
-      setDetectedGames(await api.scanGames());
-    } catch (err) {
-      pushToast("error", String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleBackupAll = () => {
-    void handleBackupSelected(
-      detectedGames.map((g) => g.id),
-      "Full PC backup"
-    );
-  };
+  }, [handleBackupAll, pushToast]);
 
   const handleSyncManifest = async () => {
     setBusy(true);
     try {
       const status = await api.syncManifest();
       setManifest(status);
-      pushToast(
-        "success",
-        `Synced ${status.total_games.toLocaleString()} game rules from Ludusavi manifest!`
-      );
+      pushToast("success", `${status.total_games.toLocaleString()} regras sincronizadas!`);
       await handleScan();
       setLogs(await api.getLogs());
     } catch (err) {
@@ -197,7 +239,7 @@ export function App() {
   const handleDeleteSnapshot = async (snapshotId: string) => {
     try {
       await api.deleteSnapshot(snapshotId);
-      pushToast("info", "Snapshot deleted.");
+      pushToast("info", "Snapshot removido.");
       await refreshAll();
     } catch (err) {
       pushToast("error", String(err));
@@ -206,9 +248,8 @@ export function App() {
 
   const handleStartWatcher = async (ids: string[], intervalMinutes: number) => {
     try {
-      const status = await api.startGameplayBackup(ids, intervalMinutes);
-      setWatcher(status);
-      pushToast("success", `Gameplay Backup watching ${ids.length} game(s).`);
+      setWatcher(await api.startGameplayBackup(ids, intervalMinutes));
+      pushToast("success", `Gameplay Backup monitorando ${ids.length} jogo(s).`);
       setLogs(await api.getLogs());
     } catch (err) {
       pushToast("error", String(err));
@@ -217,10 +258,26 @@ export function App() {
 
   const handleStopWatcher = async () => {
     try {
-      const status = await api.stopGameplayBackup();
-      setWatcher(status);
-      pushToast("info", "Gameplay Backup stopped.");
+      setWatcher(await api.stopGameplayBackup());
+      pushToast("info", "Gameplay Backup parado.");
       setLogs(await api.getLogs());
+    } catch (err) {
+      pushToast("error", String(err));
+    }
+  };
+
+  const handleToggleExitWatcher = async () => {
+    try {
+      const status = exitWatcher.active
+        ? await api.stopExitWatcher()
+        : await api.startExitWatcher();
+      setExitWatcher(status);
+      pushToast(
+        "info",
+        status.active
+          ? `Auto-Backup ao sair ativo (${status.watched_games_count} jogos).`
+          : "Auto-Backup ao sair desativado."
+      );
     } catch (err) {
       pushToast("error", String(err));
     }
@@ -230,7 +287,7 @@ export function App() {
     try {
       const saved = await api.saveSettings(next);
       setSettings(saved);
-      pushToast("success", "Settings saved.");
+      pushToast("success", "Configurações salvas.");
       setLogs(await api.getLogs());
     } catch (err) {
       pushToast("error", String(err));
@@ -241,7 +298,7 @@ export function App() {
     try {
       await api.clearLogs();
       setLogs([]);
-      pushToast("info", "Logs cleared.");
+      pushToast("info", "Logs limpos.");
     } catch (err) {
       pushToast("error", String(err));
     }
@@ -254,7 +311,10 @@ export function App() {
         onSelect={setView}
         manifest={manifest}
         watcher={watcher}
+        exitWatcher={exitWatcher}
         detectedCount={detectedGames.length}
+        t={t}
+        onOpenPalette={() => setPaletteOpen(true)}
       />
 
       <main className="min-w-0 flex-1 overflow-y-auto">
@@ -277,11 +337,14 @@ export function App() {
           <BackupView
             games={detectedGames}
             watcher={watcher}
+            exitWatcher={exitWatcher}
             busy={busy}
             onScan={handleScan}
             onBackupSelected={handleBackupSelected}
             onStartWatcher={handleStartWatcher}
             onStopWatcher={handleStopWatcher}
+            onToggleExitWatcher={handleToggleExitWatcher}
+            onToast={pushToast}
           />
         )}
         {view === "restore" && (
@@ -290,6 +353,7 @@ export function App() {
             busy={busy}
             onRestore={handleRestore}
             onDelete={handleDeleteSnapshot}
+            onRefresh={refreshAll}
             onToast={pushToast}
           />
         )}
@@ -349,9 +413,19 @@ export function App() {
         )}
       </main>
 
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        games={detectedGames}
+        t={t}
+        onNavigate={setView}
+        onScan={handleScan}
+        onBackupAll={handleBackupAll}
+      />
+
       <ToastContainer
         toasts={toasts}
-        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+        onDismiss={(id) => setToasts((prev) => prev.filter((item) => item.id !== id))}
       />
     </div>
   );

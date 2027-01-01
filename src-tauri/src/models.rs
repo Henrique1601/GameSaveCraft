@@ -15,6 +15,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_language() -> String {
+    "pt-BR".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RegistryRule {
     pub hive: String,
@@ -40,6 +44,8 @@ pub struct GameRule {
     pub backup_warning: Option<String>,
     pub restore_warning: Option<String>,
     pub install_dir: Option<String>,
+    #[serde(default)]
+    pub install_dirs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -105,6 +111,27 @@ pub struct BackupSnapshot {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SnapshotFileDiff {
+    pub archive_entry: String,
+    pub target_path: String,
+    pub archive_size: u64,
+    pub disk_size: Option<u64>,
+    pub status: String, // "unchanged" | "modified" | "missing_on_disk"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SaveProfile {
+    pub id: String,
+    pub game_id: String,
+    pub game_name: String,
+    pub name: String,
+    pub created_at: String,
+    pub archive_path: String,
+    pub file_count: usize,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CloudProviderInfo {
     pub id: String,
     pub name: String,
@@ -122,6 +149,20 @@ pub struct SyncLinkRecord {
     pub provider_name: String,
     pub created_at: String,
     pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CloudRelinkCandidate {
+    pub game_name: String,
+    pub cloud_path: String,
+    pub suggested_target_path: Option<String>,
+    pub already_linked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncToolStatus {
+    pub git_available: bool,
+    pub rclone_available: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -182,6 +223,16 @@ pub struct AppSettings {
     pub ignored_game_ids: Vec<String>,
     pub manifest_url: String,
     pub gameplay_interval_minutes: u32,
+    #[serde(default = "default_language")]
+    pub language: String,
+    #[serde(default = "default_true")]
+    pub minimize_to_tray: bool,
+    #[serde(default)]
+    pub auto_backup_on_exit: bool,
+    #[serde(default)]
+    pub git_sync_remote: Option<String>,
+    #[serde(default)]
+    pub rclone_remote: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -200,6 +251,11 @@ impl Default for AppSettings {
             ignored_game_ids: Vec::new(),
             manifest_url: "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/refs/heads/data/data/manifest.yaml".to_string(),
             gameplay_interval_minutes: 5,
+            language: default_language(),
+            minimize_to_tray: true,
+            auto_backup_on_exit: false,
+            git_sync_remote: None,
+            rclone_remote: None,
         }
     }
 }
@@ -221,6 +277,23 @@ pub struct GsbaPreview {
     pub total_size_bytes: u64,
     pub detected_entries: Vec<String>,
     pub sample_files: Vec<String>,
+    pub engine: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GsbaBatchItemResult {
+    pub path: String,
+    pub success: bool,
+    pub message: String,
+    pub snapshot_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GsbaBatchResult {
+    pub total: usize,
+    pub succeeded: usize,
+    pub failed: usize,
+    pub items: Vec<GsbaBatchItemResult>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -245,4 +318,21 @@ pub struct GameplayWatcherStatus {
     pub interval_minutes: u32,
     pub last_check_at: Option<String>,
     pub backups_created: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExitWatcherStatus {
+    pub active: bool,
+    pub watched_games_count: usize,
+    pub last_detected_game: Option<String>,
+    pub backups_created: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppUpdateInfo {
+    pub current_version: String,
+    pub latest_version: String,
+    pub has_update: bool,
+    pub release_url: String,
+    pub notes: String,
 }

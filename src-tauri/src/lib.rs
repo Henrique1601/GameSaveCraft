@@ -3,6 +3,7 @@ mod commands;
 mod manifest;
 mod models;
 mod paths;
+mod profiles;
 mod scanner;
 mod scheduler;
 mod spreader;
@@ -10,6 +11,9 @@ mod storage;
 mod synclink;
 
 use commands::AppState;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager};
 
 pub fn run_headless_scheduled(task_id: &str) -> i32 {
     match scheduler::run_task_now(task_id) {
@@ -24,27 +28,109 @@ pub fn run_headless_scheduled(task_id: &str) -> i32 {
     }
 }
 
+pub fn run_scan_cli_test() -> i32 {
+    let (_rules, status) = manifest::load_combined_rules();
+    let games = scanner::scan_games();
+    println!("Manifest: {} ({} rules)", status.source, status.total_games);
+    println!("Detected games: {}", games.len());
+    for g in games.iter().take(20) {
+        println!("  - {} [{}] ({} files)", g.name, g.store, g.file_count);
+    }
+    0
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
+        .setup(|app| {
+            let show_i = MenuItem::with_id(app, "show", "Abrir GameSaveCraft", true, None::<&str>)?;
+            let backup_i = MenuItem::with_id(app, "backup_all", "Backup All", true, None::<&str>)?;
+            let quit_i = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_i, &backup_i, &quit_i])?;
+
+            if let Some(icon) = app.default_window_icon() {
+                let _tray = TrayIconBuilder::new()
+                    .icon(icon.clone())
+                    .tooltip("GameSaveCraft")
+                    .menu(&menu)
+                    .show_menu_on_left_click(false)
+                    .on_menu_event(|app, event| match event.id.as_ref() {
+                        "show" => {
+                            if let Some(win) = app.get_webview_window("main") {
+                                let _ = win.show();
+                                let _ = win.set_focus();
+                            }
+                        }
+                        "backup_all" => {
+                            if let Some(win) = app.get_webview_window("main") {
+                                let _ = win.emit("tray-backup-all", ());
+                            }
+                        }
+                        "quit" => {
+                            app.exit(0);
+                        }
+                        _ => {}
+                    })
+                    .on_tray_icon_event(|tray, event| {
+                        if let TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } = event
+                        {
+                            if let Some(win) = tray.app_handle().get_webview_window("main") {
+                                let _ = win.show();
+                                let _ = win.set_focus();
+                            }
+                        }
+                    })
+                    .build(app)?;
+            }
+
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let settings = storage::load_settings();
+                if settings.minimize_to_tray {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::get_manifest_status,
             commands::sync_manifest,
             commands::scan_games,
             commands::create_backups,
             commands::list_snapshots,
+            commands::inspect_snapshot_diff,
             commands::restore_snapshot,
+            commands::restore_snapshot_selective,
             commands::delete_snapshot,
             commands::inspect_gsba,
             commands::import_gsba,
+            commands::scan_gsba_folder,
+            commands::import_gsba_batch,
+            commands::list_profiles,
+            commands::create_profile,
+            commands::switch_profile,
+            commands::delete_profile,
             commands::start_gameplay_backup,
             commands::stop_gameplay_backup,
             commands::get_gameplay_status,
+            commands::start_exit_watcher,
+            commands::stop_exit_watcher,
+            commands::get_exit_watcher_status,
             commands::detect_cloud_providers,
             commands::list_sync_links,
+            commands::scan_cloud_relinkable,
+            commands::check_sync_tools,
+            commands::sync_with_git,
+            commands::sync_with_rclone,
             commands::link_game_save,
             commands::unlink_game_save,
             commands::relink_from_cloud,
@@ -65,6 +151,7 @@ pub fn run() {
             commands::save_settings,
             commands::get_logs,
             commands::clear_logs,
+            commands::check_app_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running GameSaveCraft");

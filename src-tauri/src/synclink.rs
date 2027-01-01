@@ -1,12 +1,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use chrono::Utc;
 use uuid::Uuid;
 use walkdir::WalkDir;
 
-use crate::models::{CloudProviderInfo, SyncLinkRecord};
-use crate::paths::is_junction_path;
+use crate::manifest;
+use crate::models::{CloudProviderInfo, CloudRelinkCandidate, SyncLinkRecord, SyncToolStatus};
+use crate::paths::{is_junction_path, PathEnv};
 use crate::storage;
 
 pub fn detect_cloud_providers() -> Vec<CloudProviderInfo> {
@@ -232,7 +234,7 @@ pub fn relink_from_cloud(
 
     let record = SyncLinkRecord {
         id: Uuid::new_v4().to_string(),
-        game_id: crate::manifest::slugify_id(game_name),
+        game_id: manifest::slugify_id(game_name),
         game_name: game_name.to_string(),
         original_path: target_original_path.to_string(),
         cloud_path: cloud_folder.to_string(),
@@ -255,4 +257,123 @@ pub fn relink_from_cloud(
     _provider_name: &str,
 ) -> Result<SyncLinkRecord, String> {
     Err("NTFS Junction linking is only supported on Windows.".to_string())
+}
+
+pub fn scan_cloud_relinkable(cloud_root: &str) -> Vec<CloudRelinkCandidate> {
+    let gsc_dir = PathBuf::from(cloud_root).join("GameSaveCraft");
+    if !gsc_dir.exists() {
+        return Vec::new();
+    }
+
+    let (rules, _) = manifest::load_combined_rules();
+    let env = PathEnv::discover();
+    let existing_links = list_sync_links();
+    let mut out = Vec::new();
+
+    if let Ok(entries) = fs::read_dir(&gsc_dir) {
+        for entry in entries.flatten() {
+            let game_dir = entry.path();
+            if !game_dir.is_dir() {
+                continue;
+            }
+            let game_name = entry.file_name().to_string_lossy().to_string();
+            let sub_cloud = fs::read_dir(&game_dir)
+                .ok()
+                .and_then(|mut it| it.find_map(|e| e.ok().filter(|x| x.path().is_dir()).map(|x| x.path())))
+                .unwrap_or(game_dir);
+
+            let cloud_str = sub_cloud.to_string_lossy().to_string();
+            let already_linked = existing_links
+                .iter()
+                .any(|l| l.cloud_path.eq_ignore_ascii_case(&cloud_str));
+
+            let matched_rule = rules.iter().find(|r| {
+                r.name.eq_ignore_ascii_case(&game_name)
+                    || storage::sanitize_filename(&r.name).eq_ignore_ascii_case(&game_name)
+            });
+
+            let suggested_target_path = matched_rule.and_then(|r| {
+                r.directories.first().and_then(|d| {
+                    env.expand_template(&d.path_template, r.steam_id, &r.install_dirs, &r.name)
+                        .into_iter()
+                        .next()
+                })
+            });
+
+            out.push(CloudRelinkCandidate {
+                game_name,
+                cloud_path: cloud_str,
+                suggested_target_path,
+                already_linked,
+            });
+        }
+    }
+
+    out.sort_by(|a, b| a.game_name.to_lowercase().cmp(&b.game_name.to_lowercase()));
+    out
+}
+
+pub fn check_sync_tools() -> SyncToolStatus {
+    let git_available = Command::new("git").arg("--version").output().map(|o| o.status.success()).unwrap_or(false);
+    let rclone_available = Command::new("rclone").arg("version").output().map(|o| o.status.success()).unwrap_or(false);
+    SyncToolStatus {
+        git_available,
+        rclone_available,
+    }
+}
+
+pub fn sync_backup_dir_with_git(remote_url: &str) -> Result<String, String> {
+    let settings = storage::load_settings();
+    let dir = PathBuf::from(&settings.backup_dir);
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed creating backup dir: {e}"))?;
+
+    if !dir.join(".git").exists() {
+        let _ = Command::new("git").current_dir(&dir).args(["init"]).output();
+        let _ = Command::new("git")
+            .current_dir(&dir)
+            .args(["remote", "add", "origin", remote_url])
+            .output();
+    } else {
+        let _ = Command::new("git")
+            .current_dir(&dir)
+            .args(["remote", "set-url", "origin", remote_url])
+            .output();
+    }
+
+    let _ = Command::new("git").current_dir(&dir).args(["add", "-A"]).output();
+    let stamp = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    let _ = Command::new("git")
+        .current_dir(&dir)
+        .args(["commit", "-m", &format!("backup: GameSaveCraft sync {stamp}")])
+        .output();
+
+    let push = Command::new("git")
+        .current_dir(&dir)
+        .args(["push", "-u", "origin", "HEAD"])
+        .output()
+        .map_err(|e| format!("git push failed: {e}"))?;
+
+    if !push.status.success() {
+        return Err(String::from_utf8_lossy(&push.stderr).trim().to_string());
+    }
+
+    let msg = "Backups synced to Git remote successfully.".to_string();
+    storage::append_log("synclink", "success", "Git sync completed", &msg);
+    Ok(msg)
+}
+
+pub fn sync_backup_dir_with_rclone(remote_target: &str) -> Result<String, String> {
+    let settings = storage::load_settings();
+    let out = Command::new("rclone")
+        .args(["copy", &settings.backup_dir, remote_target])
+        .output()
+        .map_err(|e| format!("rclone failed: {e}"))?;
+
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+
+    let msg = format!("Synced backups to rclone target: {remote_target}");
+    storage::append_log("synclink", "success", "Rclone sync completed", &msg);
+    Ok(msg)
 }

@@ -23,6 +23,7 @@ export interface GameRule {
   backup_warning?: string | null;
   restore_warning?: string | null;
   install_dir?: string | null;
+  install_dirs?: string[];
 }
 
 export interface ResolvedSavePath {
@@ -79,6 +80,25 @@ export interface BackupSnapshot {
   source: string;
 }
 
+export interface SnapshotFileDiff {
+  archive_entry: string;
+  target_path: string;
+  archive_size: number;
+  disk_size?: number | null;
+  status: string;
+}
+
+export interface SaveProfile {
+  id: string;
+  game_id: string;
+  game_name: string;
+  name: string;
+  created_at: string;
+  archive_path: string;
+  file_count: number;
+  size_bytes: number;
+}
+
 export interface CloudProviderInfo {
   id: string;
   name: string;
@@ -95,6 +115,18 @@ export interface SyncLinkRecord {
   provider_name: string;
   created_at: string;
   status: string;
+}
+
+export interface CloudRelinkCandidate {
+  game_name: string;
+  cloud_path: string;
+  suggested_target_path?: string | null;
+  already_linked: boolean;
+}
+
+export interface SyncToolStatus {
+  git_available: boolean;
+  rclone_available: boolean;
 }
 
 export interface DriveInfo {
@@ -137,6 +169,8 @@ export interface ScheduledTaskConfig {
   last_run_at?: string | null;
 }
 
+export type AppLanguage = "pt-BR" | "en" | "es";
+
 export interface AppSettings {
   backup_dir: string;
   compression_level: number;
@@ -147,6 +181,11 @@ export interface AppSettings {
   ignored_game_ids: string[];
   manifest_url: string;
   gameplay_interval_minutes: number;
+  language: AppLanguage;
+  minimize_to_tray: boolean;
+  auto_backup_on_exit: boolean;
+  git_sync_remote?: string | null;
+  rclone_remote?: string | null;
 }
 
 export interface TaskLogEntry {
@@ -164,6 +203,21 @@ export interface GsbaPreview {
   total_size_bytes: number;
   detected_entries: string[];
   sample_files: string[];
+  engine: string;
+}
+
+export interface GsbaBatchItemResult {
+  path: string;
+  success: boolean;
+  message: string;
+  snapshot_id?: string | null;
+}
+
+export interface GsbaBatchResult {
+  total: number;
+  succeeded: number;
+  failed: number;
+  items: GsbaBatchItemResult[];
 }
 
 export interface ManifestStatus {
@@ -185,6 +239,21 @@ export interface GameplayWatcherStatus {
   interval_minutes: number;
   last_check_at?: string | null;
   backups_created: number;
+}
+
+export interface ExitWatcherStatus {
+  active: boolean;
+  watched_games_count: number;
+  last_detected_game?: string | null;
+  backups_created: number;
+}
+
+export interface AppUpdateInfo {
+  current_version: string;
+  latest_version: string;
+  has_update: boolean;
+  release_url: string;
+  notes: string;
 }
 
 export type ViewId =

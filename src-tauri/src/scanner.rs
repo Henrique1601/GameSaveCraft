@@ -94,9 +94,21 @@ fn resolve_game(
     let mut link_target: Option<String> = None;
 
     for dir_rule in &rule.directories {
-        for expanded in env.expand_template(&dir_rule.path_template, rule.install_dir.as_deref()) {
-            let candidates: Vec<String> = if expanded.contains('*') || expanded.contains('?') {
-                glob::glob(&expanded)
+        for expanded in env.expand_template(
+            &dir_rule.path_template,
+            rule.steam_id,
+            &rule.install_dirs,
+            &rule.name,
+        ) {
+            // Collapse trailing \* cleanly to its parent folder so we don't spam hundreds of files
+            let cleaned = if let Some(stripped) = expanded.strip_suffix("\\*") {
+                stripped.to_string()
+            } else {
+                expanded
+            };
+
+            let candidates: Vec<String> = if cleaned.contains('*') || cleaned.contains('?') {
+                glob::glob(&cleaned)
                     .ok()
                     .map(|paths| {
                         paths
@@ -106,7 +118,7 @@ fn resolve_game(
                     })
                     .unwrap_or_default()
             } else {
-                vec![expanded]
+                vec![cleaned]
             };
 
             for candidate in candidates {

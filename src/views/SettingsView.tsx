@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { DownloadCloud, FolderOpen, Save, Trash2 } from "lucide-react";
+import { DownloadCloud, FolderOpen, RefreshCw, Save, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import { formatDateTime } from "../lib/format";
-import type { AppSettings, ManifestStatus, TaskLogEntry } from "../types";
+import type { AppLanguage, AppSettings, AppUpdateInfo, ManifestStatus, TaskLogEntry } from "../types";
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -25,11 +25,22 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [logFilter, setLogFilter] = useState("all");
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
 
   const handlePickBackupDir = async () => {
     const dir = await api.pickFolder("Select Backup Storage Folder");
     if (dir) {
       setDraft((prev) => ({ ...prev, backup_dir: dir }));
+    }
+  };
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    try {
+      setUpdateInfo(await api.checkAppUpdate());
+    } finally {
+      setCheckingUpdate(false);
     }
   };
 
@@ -41,25 +52,41 @@ export function SettingsView({
     <div className="space-y-6 p-7">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-white">Settings & Task Logs</h2>
+          <h2 className="text-2xl font-bold text-white">Configurações & Logs</h2>
           <p className="mt-1 text-sm text-slate-400">
-            Configure storage, compression, portable mode, and the open-source Ludusavi database.
+            Idioma, bandeja do sistema, backup ao sair, atualizações e base Ludusavi.
           </p>
         </div>
         <button
           onClick={() => onSaveSettings(draft)}
           className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
         >
-          <Save className="h-4 w-4" /> Save Settings
+          <Save className="h-4 w-4" /> Salvar
         </button>
       </div>
 
       {/* General & Storage */}
       <div className="space-y-4 rounded-2xl border border-[#242c40] bg-[#111520] p-5">
-        <h3 className="text-sm font-semibold text-white">Backup & Storage</h3>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-sm font-semibold text-white">Preferências & Armazenamento</h3>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-slate-400">Idioma</span>
+            <select
+              value={draft.language}
+              onChange={(e) =>
+                setDraft({ ...draft, language: e.target.value as AppLanguage })
+              }
+              className="rounded-lg border border-[#242c40] bg-[#090b10] px-2.5 py-1 text-xs text-white outline-none"
+            >
+              <option value="pt-BR">Português (BR)</option>
+              <option value="en">English</option>
+              <option value="es">Español</option>
+            </select>
+          </div>
+        </div>
 
         <div>
-          <label className="mb-1.5 block text-xs text-slate-400">Backup Directory</label>
+          <label className="mb-1.5 block text-xs text-slate-400">Pasta de Backups</label>
           <div className="flex gap-2">
             <input
               value={draft.backup_dir}
@@ -70,7 +97,7 @@ export function SettingsView({
               onClick={handlePickBackupDir}
               className="flex items-center gap-1.5 rounded-xl border border-[#242c40] bg-[#0d1018] px-3.5 py-2 text-xs text-slate-200 hover:bg-[#181e2e]"
             >
-              <FolderOpen className="h-3.5 w-3.5" /> Browse
+              <FolderOpen className="h-3.5 w-3.5" /> Procurar
             </button>
           </div>
         </div>
@@ -78,7 +105,7 @@ export function SettingsView({
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div>
             <label className="mb-1.5 flex justify-between text-xs text-slate-400">
-              <span>ZIP Compression Level</span>
+              <span>Nível de Compressão ZIP</span>
               <span className="font-semibold text-indigo-300">{draft.compression_level}</span>
             </label>
             <input
@@ -94,7 +121,7 @@ export function SettingsView({
           </div>
           <div>
             <label className="mb-1.5 block text-xs text-slate-400">
-              Max Snapshots per Game
+              Máximo de Snapshots por Jogo
             </label>
             <input
               type="number"
@@ -102,10 +129,7 @@ export function SettingsView({
               max={100}
               value={draft.max_snapshots_per_game}
               onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  max_snapshots_per_game: Number(e.target.value),
-                })
+                setDraft({ ...draft, max_snapshots_per_game: Number(e.target.value) })
               }
               className="w-full rounded-xl border border-[#242c40] bg-[#090b10] px-3 py-2 text-sm text-white outline-none"
             />
@@ -122,18 +146,29 @@ export function SettingsView({
               }
               className="accent-indigo-500"
             />
-            Safety snapshot before restore
+            Safety snapshot antes de restaurar
           </label>
           <label className="flex cursor-pointer items-center gap-2">
             <input
               type="checkbox"
-              checked={draft.auto_scan_on_startup}
+              checked={draft.minimize_to_tray}
               onChange={(e) =>
-                setDraft({ ...draft, auto_scan_on_startup: e.target.checked })
+                setDraft({ ...draft, minimize_to_tray: e.target.checked })
               }
               className="accent-indigo-500"
             />
-            Auto-scan on startup
+            Minimizar para bandeja do Windows
+          </label>
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={draft.auto_backup_on_exit}
+              onChange={(e) =>
+                setDraft({ ...draft, auto_backup_on_exit: e.target.checked })
+              }
+              className="accent-indigo-500"
+            />
+            Auto-backup ao fechar o jogo
           </label>
           <label className="flex cursor-pointer items-center gap-2">
             <input
@@ -144,9 +179,31 @@ export function SettingsView({
               }
               className="accent-indigo-500"
             />
-            Portable Mode (`portable.flag`)
+            Modo Portátil (`portable.flag`)
           </label>
         </div>
+      </div>
+
+      {/* Updates */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#242c40] bg-[#111520] p-5">
+        <div>
+          <h3 className="text-sm font-semibold text-white">Atualizações (GitHub Releases)</h3>
+          <p className="mt-0.5 text-xs text-slate-400">
+            {updateInfo
+              ? updateInfo.has_update
+                ? `Nova versão disponível: v${updateInfo.latest_version} (atual: v${updateInfo.current_version})`
+                : `Você já está na última versão (v${updateInfo.current_version}).`
+              : "Verifique se há uma nova release publicada."}
+          </p>
+        </div>
+        <button
+          onClick={handleCheckUpdate}
+          disabled={checkingUpdate}
+          className="flex items-center gap-2 rounded-xl border border-[#242c40] bg-[#0d1018] px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-[#181e2e]"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`} />
+          Verificar Atualizações
+        </button>
       </div>
 
       {/* Manifest DB */}
@@ -158,8 +215,8 @@ export function SettingsView({
             </h3>
             <p className="mt-1 text-xs text-slate-400">
               {manifest
-                ? `${manifest.total_games.toLocaleString()} rules · ${manifest.source}`
-                : "Not loaded"}
+                ? `${manifest.total_games.toLocaleString()} regras · ${manifest.source}`
+                : "Não carregado"}
             </p>
           </div>
           <button
@@ -168,7 +225,7 @@ export function SettingsView({
             className="flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
           >
             <DownloadCloud className="h-4 w-4" />
-            {busy ? "Syncing..." : "Update 15k+ Database"}
+            {busy ? "Sincronizando..." : "Atualizar Base (+22k)"}
           </button>
         </div>
         <input
@@ -181,34 +238,31 @@ export function SettingsView({
       {/* Task Logs */}
       <div className="rounded-2xl border border-[#242c40] bg-[#111520] p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-sm font-semibold text-white">
-            Task Logs ({filteredLogs.length})
-          </h3>
+          <h3 className="text-sm font-semibold text-white">Logs ({filteredLogs.length})</h3>
           <div className="flex items-center gap-2">
             <select
               value={logFilter}
               onChange={(e) => setLogFilter(e.target.value)}
               className="rounded-lg border border-[#242c40] bg-[#090b10] px-2.5 py-1 text-xs text-white outline-none"
             >
-              <option value="all">All</option>
-              <option value="success">Success</option>
-              <option value="error">Errors</option>
+              <option value="all">Todos</option>
+              <option value="success">Sucesso</option>
+              <option value="error">Erros</option>
               <option value="backup">Backup</option>
               <option value="restore">Restore</option>
-              <option value="synclink">Sync & Link</option>
-              <option value="mover">Game Mover</option>
+              <option value="synclink">Sync Link</option>
             </select>
             <button
               onClick={onClearLogs}
               className="flex items-center gap-1 rounded-lg border border-[#242c40] px-2.5 py-1 text-xs text-slate-400 hover:text-red-300"
             >
-              <Trash2 className="h-3 w-3" /> Clear
+              <Trash2 className="h-3 w-3" /> Limpar
             </button>
           </div>
         </div>
         <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
           {filteredLogs.length === 0 ? (
-            <p className="py-6 text-center text-xs text-slate-500">No logs recorded.</p>
+            <p className="py-6 text-center text-xs text-slate-500">Sem logs registrados.</p>
           ) : (
             filteredLogs.map((l) => (
               <div

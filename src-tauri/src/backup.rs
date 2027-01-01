@@ -1,7 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -11,7 +12,10 @@ use walkdir::WalkDir;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-use crate::models::{BackupSnapshot, DetectedGame, GsbaPreview, ResolvedRegistryKey};
+use crate::models::{
+    BackupSnapshot, DetectedGame, GsbaBatchItemResult, GsbaBatchResult, GsbaPreview,
+    ResolvedRegistryKey, SnapshotFileDiff,
+};
 use crate::scanner;
 use crate::storage;
 
@@ -131,7 +135,7 @@ fn restore_registry_entries(_dumps: &[RegistryDumpEntry]) -> Result<(), String> 
     Ok(())
 }
 
-fn compute_sha256(path: &Path) -> Result<String, String> {
+pub fn compute_sha256(path: &Path) -> Result<String, String> {
     let mut file = File::open(path).map_err(|e| format!("SHA256 open failed: {e}"))?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 8192];
@@ -272,7 +276,6 @@ pub fn create_snapshot_for_game(
     let mut all = storage::load_snapshots();
     all.insert(0, snapshot.clone());
 
-    // Enforce retention policy per game (skip pre_restore only if desired, here prune oldest over limit)
     if max_snapshots > 0 {
         let mut count_for_game = 0usize;
         let mut kept = Vec::with_capacity(all.len());
@@ -336,7 +339,90 @@ pub fn create_backups(
     Ok(created)
 }
 
-pub fn restore_snapshot(snapshot_id: &str, create_pre_restore: Option<bool>) -> Result<String, String> {
+pub fn inspect_snapshot_diff(snapshot_id: &str) -> Result<Vec<SnapshotFileDiff>, String> {
+    let snapshots = storage::load_snapshots();
+    let snap = snapshots
+        .iter()
+        .find(|s| s.id == snapshot_id)
+        .ok_or_else(|| "Snapshot not found".to_string())?;
+
+    let archive_path = Path::new(&snap.archive_path);
+    if !archive_path.exists() {
+        return Err(format!("Archive file missing: {}", snap.archive_path));
+    }
+
+    let file = File::open(archive_path).map_err(|e| format!("Failed opening archive: {e}"))?;
+    let mut zip = ZipArchive::new(file).map_err(|e| format!("Invalid ZIP archive: {e}"))?;
+
+    let manifest_raw = {
+        let mut mf = zip
+            .by_name("gamesavecraft-manifest.json")
+            .map_err(|_| "Archive missing gamesavecraft-manifest.json".to_string())?;
+        let mut s = String::new();
+        mf.read_to_string(&mut s)
+            .map_err(|e| format!("Failed reading manifest: {e}"))?;
+        s
+    };
+
+    let manifest: SnapshotManifestFile = serde_json::from_str(&manifest_raw)
+        .map_err(|e| format!("Failed parsing manifest: {e}"))?;
+
+    let mapping_by_idx: HashMap<usize, &PathMapping> =
+        manifest.path_mappings.iter().map(|m| (m.index, m)).collect();
+
+    let mut diffs = Vec::new();
+    for i in 0..zip.len() {
+        let entry = zip.by_index(i).map_err(|e| format!("ZIP entry error: {e}"))?;
+        let name = entry.name().to_string();
+        if !name.starts_with("files/") || entry.is_dir() {
+            continue;
+        }
+        let rest = &name["files/".len()..];
+        let (idx_str, rel_path) = match rest.split_once('/') {
+            Some(pair) => pair,
+            None => continue,
+        };
+        let idx: usize = match idx_str.parse() {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        let mapping = match mapping_by_idx.get(&idx) {
+            Some(m) => m,
+            None => continue,
+        };
+
+        let target_path = if mapping.is_file {
+            PathBuf::from(&mapping.original_path)
+        } else {
+            PathBuf::from(&mapping.original_path).join(rel_path.replace('/', "\\"))
+        };
+
+        let archive_size = entry.size();
+        let disk_size = fs::metadata(&target_path).ok().map(|m| m.len());
+        let status = match disk_size {
+            None => "missing_on_disk",
+            Some(ds) if ds == archive_size => "unchanged",
+            Some(_) => "modified",
+        };
+
+        diffs.push(SnapshotFileDiff {
+            archive_entry: name,
+            target_path: target_path.to_string_lossy().to_string(),
+            archive_size,
+            disk_size,
+            status: status.to_string(),
+        });
+    }
+
+    diffs.sort_by(|a, b| a.target_path.cmp(&b.target_path));
+    Ok(diffs)
+}
+
+pub fn restore_snapshot_selective(
+    snapshot_id: &str,
+    selected_entries: Vec<String>,
+    create_pre_restore: Option<bool>,
+) -> Result<String, String> {
     let settings = storage::load_settings();
     let snapshots = storage::load_snapshots();
     let snap = snapshots
@@ -350,13 +436,11 @@ pub fn restore_snapshot(snapshot_id: &str, create_pre_restore: Option<bool>) -> 
         return Err(format!("Archive file missing: {}", snap.archive_path));
     }
 
-    // Verify integrity
     let current_hash = compute_sha256(archive_path)?;
     if !snap.sha256.is_empty() && current_hash != snap.sha256 {
         return Err("SHA-256 integrity check failed! Archive may be corrupted.".to_string());
     }
 
-    // Pre-restore safety snapshot
     let do_safety = create_pre_restore.unwrap_or(settings.pre_restore_backup);
     if do_safety {
         let detected = scanner::scan_games();
@@ -371,6 +455,9 @@ pub fn restore_snapshot(snapshot_id: &str, create_pre_restore: Option<bool>) -> 
             );
         }
     }
+
+    let filter: HashSet<String> = selected_entries.into_iter().collect();
+    let restore_all = filter.is_empty();
 
     let file = File::open(archive_path).map_err(|e| format!("Failed to open archive: {e}"))?;
     let mut zip = ZipArchive::new(file).map_err(|e| format!("Invalid ZIP archive: {e}"))?;
@@ -388,17 +475,17 @@ pub fn restore_snapshot(snapshot_id: &str, create_pre_restore: Option<bool>) -> 
     let manifest: SnapshotManifestFile = serde_json::from_str(&manifest_raw)
         .map_err(|e| format!("Failed parsing manifest: {e}"))?;
 
-    let mapping_by_idx: HashMap<usize, &PathMapping> = manifest
-        .path_mappings
-        .iter()
-        .map(|m| (m.index, m))
-        .collect();
+    let mapping_by_idx: HashMap<usize, &PathMapping> =
+        manifest.path_mappings.iter().map(|m| (m.index, m)).collect();
 
     let mut restored_files = 0usize;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| format!("ZIP entry error: {e}"))?;
         let name = entry.name().to_string();
         if !name.starts_with("files/") || entry.is_dir() {
+            continue;
+        }
+        if !restore_all && !filter.contains(&name) {
             continue;
         }
         let rest = &name["files/".len()..];
@@ -433,17 +520,25 @@ pub fn restore_snapshot(snapshot_id: &str, create_pre_restore: Option<bool>) -> 
         restored_files += 1;
     }
 
-    if !manifest.registry_dump.is_empty() {
+    if restore_all && !manifest.registry_dump.is_empty() {
         restore_registry_entries(&manifest.registry_dump)?;
     }
 
     let msg = format!(
-        "Restored {} ({restored_files} files, {} registry keys).",
+        "Restored {} ({restored_files} file(s){}).",
         manifest.game_name,
-        manifest.registry_dump.len()
+        if restore_all && !manifest.registry_dump.is_empty() {
+            format!(", {} registry keys", manifest.registry_dump.len())
+        } else {
+            String::new()
+        }
     );
     storage::append_log("restore", "success", &format!("Restored {}", manifest.game_name), &msg);
     Ok(msg)
+}
+
+pub fn restore_snapshot(snapshot_id: &str, create_pre_restore: Option<bool>) -> Result<String, String> {
+    restore_snapshot_selective(snapshot_id, Vec::new(), create_pre_restore)
 }
 
 pub fn delete_snapshot(snapshot_id: &str) -> Result<(), String> {
@@ -464,27 +559,27 @@ pub fn delete_snapshot(snapshot_id: &str) -> Result<(), String> {
     }
 }
 
-pub fn inspect_gsba(path: &str) -> Result<GsbaPreview, String> {
-    let archive_path = Path::new(path);
-    if !archive_path.exists() {
-        return Err("Selected .gsba archive does not exist".to_string());
+fn read_magic(path: &Path) -> [u8; 6] {
+    let mut buf = [0u8; 6];
+    if let Ok(mut f) = File::open(path) {
+        let _ = f.read(&mut buf);
     }
+    buf
+}
 
-    let mut reader = sevenz_rust::SevenZReader::open(archive_path, "".into())
-        .map_err(|e| format!("Failed to open .gsba (7z) archive: {e}"))?;
-
+fn summarize_entry_names(names: Vec<String>, sizes: Vec<u64>, path: &str, engine: &str) -> GsbaPreview {
+    let mut top_entries = HashSet::new();
+    let mut sample_files = Vec::new();
     let mut file_count = 0usize;
     let mut total_size_bytes = 0u64;
-    let mut top_entries = std::collections::HashSet::new();
-    let mut sample_files = Vec::new();
 
-    for entry in &reader.archive().files {
-        if entry.is_directory() {
+    for (raw, sz) in names.into_iter().zip(sizes.into_iter()) {
+        let norm = raw.replace('\\', "/");
+        if norm.ends_with('/') {
             continue;
         }
         file_count += 1;
-        total_size_bytes += entry.size();
-        let norm = entry.name().replace('\\', "/");
+        total_size_bytes += sz;
         if let Some(first) = norm.split('/').next() {
             if !first.is_empty() {
                 top_entries.insert(first.to_string());
@@ -495,22 +590,251 @@ pub fn inspect_gsba(path: &str) -> Result<GsbaPreview, String> {
         }
     }
 
-    // Consume nothing further
-    let _ = reader.for_each_entries(|_, _| Ok(false));
-
     let mut detected_entries: Vec<String> = top_entries.into_iter().collect();
     detected_entries.sort();
 
-    Ok(GsbaPreview {
+    GsbaPreview {
         archive_path: path.to_string(),
         file_count,
         total_size_bytes,
         detected_entries,
         sample_files,
-    })
+        engine: engine.to_string(),
+    }
 }
 
-pub fn import_gsba(path: &str, target_dir: Option<String>) -> Result<String, String> {
+fn inspect_with_tar(path: &Path) -> Result<GsbaPreview, String> {
+    let output = Command::new("tar")
+        .args(["-tf", &path.to_string_lossy()])
+        .output()
+        .map_err(|e| format!("tar unavailable: {e}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let names: Vec<String> = text
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let sizes = vec![0u64; names.len()];
+    let file_size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let mut preview = summarize_entry_names(names, sizes, &path.to_string_lossy(), "bsdtar");
+    preview.total_size_bytes = file_size;
+    Ok(preview)
+}
+
+fn inspect_with_7z_cli(path: &Path) -> Result<GsbaPreview, String> {
+    for bin in ["7z", "7za", "C:\\Program Files\\7-Zip\\7z.exe"] {
+        if let Ok(output) = Command::new(bin)
+            .args(["l", "-slt", &path.to_string_lossy()])
+            .output()
+        {
+            if !output.status.success() {
+                continue;
+            }
+            let text = String::from_utf8_lossy(&output.stdout);
+            let mut names = Vec::new();
+            let mut sizes = Vec::new();
+            let mut cur_path: Option<String> = None;
+            let mut cur_size: u64 = 0;
+            for line in text.lines() {
+                if let Some(p) = line.strip_prefix("Path = ") {
+                    if let Some(prev) = cur_path.take() {
+                        names.push(prev);
+                        sizes.push(cur_size);
+                    }
+                    if p != path.to_string_lossy() {
+                        cur_path = Some(p.to_string());
+                        cur_size = 0;
+                    }
+                } else if let Some(s) = line.strip_prefix("Size = ") {
+                    cur_size = s.trim().parse().unwrap_or(0);
+                }
+            }
+            if let Some(prev) = cur_path {
+                names.push(prev);
+                sizes.push(cur_size);
+            }
+            return Ok(summarize_entry_names(names, sizes, &path.to_string_lossy(), "7z-cli"));
+        }
+    }
+    Err("7z CLI not found".to_string())
+}
+
+pub fn inspect_gsba(path: &str) -> Result<GsbaPreview, String> {
+    let archive_path = Path::new(path);
+    if !archive_path.exists() {
+        return Err("Selected archive does not exist".to_string());
+    }
+
+    let magic = read_magic(archive_path);
+    let mut errors = Vec::new();
+
+    // 1. ZIP signature (PK..)
+    if magic.starts_with(b"PK") {
+        if let Ok(file) = File::open(archive_path) {
+            if let Ok(mut zip) = ZipArchive::new(file) {
+                let mut names = Vec::new();
+                let mut sizes = Vec::new();
+                for i in 0..zip.len() {
+                    if let Ok(e) = zip.by_index(i) {
+                        if !e.is_dir() {
+                            names.push(e.name().to_string());
+                            sizes.push(e.size());
+                        }
+                    }
+                }
+                return Ok(summarize_entry_names(names, sizes, path, "zip"));
+            }
+        }
+    }
+
+    // 2. Native sevenz-rust (fixed: no broken for_each_entries call)
+    match sevenz_rust::SevenZReader::open(archive_path, "".into()) {
+        Ok(reader) => {
+            let mut names = Vec::new();
+            let mut sizes = Vec::new();
+            for entry in &reader.archive().files {
+                if !entry.is_directory() {
+                    names.push(entry.name().to_string());
+                    sizes.push(entry.size());
+                }
+            }
+            return Ok(summarize_entry_names(names, sizes, path, "sevenz-rust"));
+        }
+        Err(e) => errors.push(format!("sevenz-rust: {e}")),
+    }
+
+    // 3. Windows built-in bsdtar (libarchive)
+    match inspect_with_tar(archive_path) {
+        Ok(preview) => return Ok(preview),
+        Err(e) => errors.push(format!("tar: {e}")),
+    }
+
+    // 4. Optional 7z CLI
+    match inspect_with_7z_cli(archive_path) {
+        Ok(preview) => return Ok(preview),
+        Err(e) => errors.push(format!("7z: {e}")),
+    }
+
+    Err(format!("Unable to inspect archive ({})", errors.join(" | ")))
+}
+
+fn extract_archive_multi_engine(archive_path: &Path, dest: &Path) -> Result<String, String> {
+    fs::create_dir_all(dest).map_err(|e| format!("Failed creating extract dir: {e}"))?;
+    let magic = read_magic(archive_path);
+    let mut errors = Vec::new();
+
+    // 1. ZIP
+    if magic.starts_with(b"PK") {
+        if let Ok(file) = File::open(archive_path) {
+            if let Ok(mut zip) = ZipArchive::new(file) {
+                if zip.extract(dest).is_ok() {
+                    return Ok("zip".to_string());
+                }
+            }
+        }
+    }
+
+    // 2. sevenz-rust
+    match sevenz_rust::decompress_file(archive_path, dest) {
+        Ok(_) => return Ok("sevenz-rust".to_string()),
+        Err(e) => errors.push(format!("sevenz-rust: {e}")),
+    }
+
+    // 3. Windows bsdtar (handles solid/BCJ2/PPMd/LZMA2/Deflate-in-7z cleanly)
+    match Command::new("tar")
+        .args([
+            "-xf",
+            &archive_path.to_string_lossy(),
+            "-C",
+            &dest.to_string_lossy(),
+        ])
+        .output()
+    {
+        Ok(out) if out.status.success() => return Ok("bsdtar".to_string()),
+        Ok(out) => errors.push(format!("tar: {}", String::from_utf8_lossy(&out.stderr).trim())),
+        Err(e) => errors.push(format!("tar: {e}")),
+    }
+
+    // 4. 7z CLI fallback
+    for bin in ["7z", "7za", "C:\\Program Files\\7-Zip\\7z.exe"] {
+        if let Ok(out) = Command::new(bin)
+            .args([
+                "x",
+                "-y",
+                &format!("-o{}", dest.to_string_lossy()),
+                &archive_path.to_string_lossy(),
+            ])
+            .output()
+        {
+            if out.status.success() {
+                return Ok("7z-cli".to_string());
+            }
+            errors.push(format!("{bin}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
+    }
+
+    Err(format!("All extraction engines failed ({})", errors.join(" | ")))
+}
+
+fn convert_dir_to_snapshot(game_name: &str, extracted_dir: &Path, source: &str) -> Result<BackupSnapshot, String> {
+    let settings = storage::load_settings();
+    let mut file_count = 0usize;
+    let mut size_bytes = 0u64;
+    for entry in WalkDir::new(extracted_dir).into_iter().filter_map(|e| e.ok()) {
+        if entry.file_type().is_file() {
+            file_count += 1;
+            size_bytes += entry.metadata().map(|m| m.len()).unwrap_or(0);
+        }
+    }
+
+    let game = DetectedGame {
+        id: crate::manifest::slugify_id(game_name),
+        name: game_name.to_string(),
+        is_official: false,
+        store: "Legacy".to_string(),
+        steam_id: None,
+        total_size_bytes: size_bytes,
+        file_count,
+        last_modified: Some(Utc::now().to_rfc3339()),
+        resolved_paths: vec![crate::models::ResolvedSavePath {
+            path: extracted_dir.to_string_lossy().to_string(),
+            template: extracted_dir.to_string_lossy().to_string(),
+            size_bytes,
+            file_count,
+            last_modified: None,
+            is_junction: false,
+            junction_target: None,
+            include_globs: Vec::new(),
+            exclude_globs: Vec::new(),
+            recursive: true,
+        }],
+        resolved_registry: Vec::new(),
+        backup_warning: None,
+        restore_warning: None,
+        is_linked: false,
+        link_target: None,
+        snapshot_count: 0,
+        last_backup_at: None,
+    };
+
+    create_snapshot_for_game(
+        &game,
+        Path::new(&settings.backup_dir),
+        settings.compression_level,
+        0, // do not prune imported snapshots
+        source,
+        Some(format!("Imported from legacy .gsba ({game_name})")),
+    )
+}
+
+pub fn import_gsba(
+    path: &str,
+    target_dir: Option<String>,
+    convert_to_snapshot: bool,
+) -> Result<(String, Option<String>), String> {
     let archive_path = Path::new(path);
     if !archive_path.exists() {
         return Err("Archive does not exist".to_string());
@@ -523,17 +847,85 @@ pub fn import_gsba(path: &str, target_dir: Option<String>) -> Result<String, Str
 
     let settings = storage::load_settings();
     let dest = target_dir
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(&settings.backup_dir).join("Imported GSBA").join(storage::sanitize_filename(&stem)));
+        .map(|d| PathBuf::from(d).join(storage::sanitize_filename(&stem)))
+        .unwrap_or_else(|| {
+            PathBuf::from(&settings.backup_dir)
+                .join("Imported GSBA")
+                .join(storage::sanitize_filename(&stem))
+        });
 
-    fs::create_dir_all(&dest).map_err(|e| format!("Failed creating import directory: {e}"))?;
+    let engine = extract_archive_multi_engine(archive_path, &dest)?;
 
-    sevenz_rust::decompress_file(archive_path, &dest)
-        .map_err(|e| format!("Failed extracting .gsba archive: {e}"))?;
+    let snapshot_id = if convert_to_snapshot {
+        let snap = convert_dir_to_snapshot(&stem, &dest, "gsba_import")?;
+        Some(snap.id)
+    } else {
+        None
+    };
 
-    let msg = format!("Imported .gsba archive to {}", dest.display());
-    storage::append_log("restore", "success", "Legacy .gsba imported", &msg);
-    Ok(msg)
+    let msg = format!("Imported {stem} via {engine} → {}", dest.display());
+    storage::append_log("restore", "success", &format!("Imported {stem}"), &msg);
+    Ok((msg, snapshot_id))
+}
+
+pub fn scan_gsba_folder(folder: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for entry in WalkDir::new(folder).into_iter().filter_map(|e| e.ok()) {
+        if entry.file_type().is_file() {
+            let ext = entry
+                .path()
+                .extension()
+                .map(|e| e.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            if ext == "gsba" || ext == "7z" {
+                found.push(entry.path().to_string_lossy().to_string());
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+pub fn import_gsba_batch(
+    paths: Vec<String>,
+    target_dir: Option<String>,
+    convert_to_snapshots: bool,
+) -> GsbaBatchResult {
+    let total = paths.len();
+    let mut succeeded = 0usize;
+    let mut failed = 0usize;
+    let mut items = Vec::with_capacity(total);
+
+    for p in paths {
+        match import_gsba(&p, target_dir.clone(), convert_to_snapshots) {
+            Ok((message, snapshot_id)) => {
+                succeeded += 1;
+                items.push(GsbaBatchItemResult {
+                    path: p,
+                    success: true,
+                    message,
+                    snapshot_id,
+                });
+            }
+            Err(message) => {
+                failed += 1;
+                storage::append_log("restore", "error", "Batch .gsba import failed", &format!("{p}: {message}"));
+                items.push(GsbaBatchItemResult {
+                    path: p,
+                    success: false,
+                    message,
+                    snapshot_id: None,
+                });
+            }
+        }
+    }
+
+    GsbaBatchResult {
+        total,
+        succeeded,
+        failed,
+        items,
+    }
 }
 
 pub fn compute_fingerprint(game: &DetectedGame) -> String {
@@ -570,7 +962,7 @@ mod tests {
     use crate::models::ResolvedSavePath;
 
     #[test]
-    fn snapshot_create_and_restore_roundtrip() {
+    fn snapshot_create_diff_and_selective_restore() {
         let temp = std::env::temp_dir().join(format!("gsc_test_{}", Uuid::new_v4()));
         let save_dir = temp.join("save_src");
         let backup_dir = temp.join("backups");
@@ -611,11 +1003,20 @@ mod tests {
         let snap = create_snapshot_for_game(&game, &backup_dir, 6, 5, "native", None)
             .expect("backup should succeed");
         assert!(Path::new(&snap.archive_path).exists());
-        assert_eq!(snap.file_count, 1);
 
-        // Mutate and restore
+        // Mutate and inspect diff
         fs::write(&save_file, b"corrupted").unwrap();
-        let res = restore_snapshot(&snap.id, Some(false)).expect("restore should succeed");
+        let diffs = inspect_snapshot_diff(&snap.id).expect("diff should succeed");
+        assert_eq!(diffs.len(), 1);
+        assert_eq!(diffs[0].status, "modified");
+
+        // Selective restore
+        let res = restore_snapshot_selective(
+            &snap.id,
+            vec![diffs[0].archive_entry.clone()],
+            Some(false),
+        )
+        .expect("selective restore should succeed");
         assert!(res.contains("Restored Test Roundtrip"));
         assert_eq!(fs::read(&save_file).unwrap(), b"original-save-data-123");
 

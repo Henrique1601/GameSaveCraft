@@ -7,8 +7,8 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::models::{
-    AppSettings, BackupSnapshot, GameRule, MovedGameRecord, ScheduledTaskConfig, SyncLinkRecord,
-    TaskLogEntry,
+    AppSettings, BackupSnapshot, GameRule, MovedGameRecord, SaveProfile, ScheduledTaskConfig,
+    SyncLinkRecord, TaskLogEntry,
 };
 
 pub fn portable_flag_path() -> Option<PathBuf> {
@@ -113,6 +113,14 @@ pub fn load_snapshots() -> Vec<BackupSnapshot> {
 
 pub fn save_snapshots(snapshots: &[BackupSnapshot]) -> Result<(), String> {
     write_json(&data_dir().join("snapshots.json"), &snapshots.to_vec())
+}
+
+pub fn load_profiles() -> Vec<SaveProfile> {
+    read_json(&data_dir().join("profiles.json"))
+}
+
+pub fn save_profiles(profiles: &[SaveProfile]) -> Result<(), String> {
+    write_json(&data_dir().join("profiles.json"), &profiles.to_vec())
 }
 
 pub fn load_sync_links() -> Vec<SyncLinkRecord> {

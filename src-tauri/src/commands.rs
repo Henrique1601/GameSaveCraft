@@ -1,17 +1,20 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::Utc;
+use serde::Deserialize;
+use sysinfo::System;
 use tauri::{AppHandle, Emitter, State};
 use tokio::task::JoinHandle;
 
 use crate::models::{
-    AppSettings, BackupSnapshot, CloudProviderInfo, DetectedGame, DriveInfo, GameRule,
-    GameplayWatcherStatus, GsbaPreview, InstalledGame, LauncherStatus, ManifestStatus,
-    MovedGameRecord, ScheduledTaskConfig, SyncLinkRecord, TaskLogEntry,
+    AppSettings, AppUpdateInfo, BackupSnapshot, CloudProviderInfo, CloudRelinkCandidate,
+    DetectedGame, DriveInfo, ExitWatcherStatus, GameRule, GameplayWatcherStatus, GsbaBatchResult,
+    GsbaPreview, InstalledGame, LauncherStatus, ManifestStatus, MovedGameRecord, SaveProfile,
+    ScheduledTaskConfig, SnapshotFileDiff, SyncLinkRecord, SyncToolStatus, TaskLogEntry,
 };
-use crate::{backup, manifest, scanner, scheduler, spreader, storage, synclink};
+use crate::{backup, manifest, profiles, scanner, scheduler, spreader, storage, synclink};
 
 pub struct WatcherInner {
     pub active: bool,
@@ -37,14 +40,36 @@ impl Default for WatcherInner {
     }
 }
 
+pub struct ExitWatcherInner {
+    pub active: bool,
+    pub watched_games_count: usize,
+    pub last_detected_game: Option<String>,
+    pub backups_created: usize,
+    pub task_handle: Option<JoinHandle<()>>,
+}
+
+impl Default for ExitWatcherInner {
+    fn default() -> Self {
+        Self {
+            active: false,
+            watched_games_count: 0,
+            last_detected_game: None,
+            backups_created: 0,
+            task_handle: None,
+        }
+    }
+}
+
 pub struct AppState {
     pub watcher: Arc<Mutex<WatcherInner>>,
+    pub exit_watcher: Arc<Mutex<ExitWatcherInner>>,
 }
 
 impl Default for AppState {
     fn default() -> Self {
         Self {
             watcher: Arc::new(Mutex::new(WatcherInner::default())),
+            exit_watcher: Arc::new(Mutex::new(ExitWatcherInner::default())),
         }
     }
 }
@@ -80,11 +105,25 @@ pub fn list_snapshots() -> Vec<BackupSnapshot> {
 }
 
 #[tauri::command]
+pub fn inspect_snapshot_diff(snapshot_id: String) -> Result<Vec<SnapshotFileDiff>, String> {
+    backup::inspect_snapshot_diff(&snapshot_id)
+}
+
+#[tauri::command]
 pub fn restore_snapshot(
     snapshot_id: String,
     create_pre_restore: Option<bool>,
 ) -> Result<String, String> {
     backup::restore_snapshot(&snapshot_id, create_pre_restore)
+}
+
+#[tauri::command]
+pub fn restore_snapshot_selective(
+    snapshot_id: String,
+    selected_entries: Vec<String>,
+    create_pre_restore: Option<bool>,
+) -> Result<String, String> {
+    backup::restore_snapshot_selective(&snapshot_id, selected_entries, create_pre_restore)
 }
 
 #[tauri::command]
@@ -98,8 +137,48 @@ pub fn inspect_gsba(path: String) -> Result<GsbaPreview, String> {
 }
 
 #[tauri::command]
-pub fn import_gsba(path: String, target_dir: Option<String>) -> Result<String, String> {
-    backup::import_gsba(&path, target_dir)
+pub fn import_gsba(
+    path: String,
+    target_dir: Option<String>,
+    convert_to_snapshot: Option<bool>,
+) -> Result<String, String> {
+    let (msg, _snap_id) =
+        backup::import_gsba(&path, target_dir, convert_to_snapshot.unwrap_or(true))?;
+    Ok(msg)
+}
+
+#[tauri::command]
+pub fn scan_gsba_folder(folder: String) -> Vec<String> {
+    backup::scan_gsba_folder(&folder)
+}
+
+#[tauri::command]
+pub fn import_gsba_batch(
+    paths: Vec<String>,
+    target_dir: Option<String>,
+    convert_to_snapshots: bool,
+) -> GsbaBatchResult {
+    backup::import_gsba_batch(paths, target_dir, convert_to_snapshots)
+}
+
+#[tauri::command]
+pub fn list_profiles(game_id: Option<String>) -> Vec<SaveProfile> {
+    profiles::list_profiles(game_id.as_deref())
+}
+
+#[tauri::command]
+pub fn create_profile(game_id: String, profile_name: String) -> Result<SaveProfile, String> {
+    profiles::create_profile(&game_id, &profile_name)
+}
+
+#[tauri::command]
+pub fn switch_profile(profile_id: String) -> Result<String, String> {
+    profiles::switch_profile(&profile_id)
+}
+
+#[tauri::command]
+pub fn delete_profile(profile_id: String) -> Result<(), String> {
+    profiles::delete_profile(&profile_id)
 }
 
 #[tauri::command]
@@ -120,7 +199,6 @@ pub fn start_gameplay_backup(
         .map(|g| g.name.clone())
         .collect();
 
-    // Stop previous watcher if running
     {
         let mut inner = state.watcher.lock().unwrap();
         if let Some(h) = inner.task_handle.take() {
@@ -137,14 +215,13 @@ pub fn start_gameplay_backup(
     let watcher_arc = Arc::clone(&state.watcher);
     let handle = tokio::spawn(async move {
         let mut fingerprints: HashMap<String, String> = HashMap::new();
-        // Prime initial fingerprints
         let initial = scanner::scan_games();
         for g in initial.iter().filter(|g| game_ids.contains(&g.id)) {
             fingerprints.insert(g.id.clone(), backup::compute_fingerprint(g));
         }
 
         let mut ticker = tokio::time::interval(Duration::from_secs(interval as u64 * 60));
-        ticker.tick().await; // skip immediate first tick
+        ticker.tick().await;
 
         loop {
             ticker.tick().await;
@@ -196,11 +273,7 @@ pub fn start_gameplay_backup(
         "gameplay",
         "info",
         "Gameplay Backup started",
-        &format!(
-            "Watching {} game(s) every {} min.",
-            inner.game_names.len(),
-            interval
-        ),
+        &format!("Watching {} game(s) every {} min.", inner.game_names.len(), interval),
     );
 
     Ok(GameplayWatcherStatus {
@@ -245,6 +318,122 @@ pub fn get_gameplay_status(state: State<'_, AppState>) -> GameplayWatcherStatus 
 }
 
 #[tauri::command]
+pub fn start_exit_watcher(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ExitWatcherStatus, String> {
+    let installed = spreader::scan_installed_games();
+    let watch_map: Vec<(String, String, String)> = installed
+        .into_iter()
+        .map(|g| (manifest::slugify_id(&g.name), g.name, g.install_path.to_lowercase()))
+        .collect();
+
+    {
+        let mut inner = state.exit_watcher.lock().unwrap();
+        if let Some(h) = inner.task_handle.take() {
+            h.abort();
+        }
+        inner.active = true;
+        inner.watched_games_count = watch_map.len();
+    }
+
+    let exit_arc = Arc::clone(&state.exit_watcher);
+    let handle = tokio::spawn(async move {
+        let mut running_ids: HashSet<String> = HashSet::new();
+        let mut sys = System::new();
+        let mut ticker = tokio::time::interval(Duration::from_secs(5));
+
+        loop {
+            ticker.tick().await;
+            sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+            let mut currently_running: HashSet<String> = HashSet::new();
+            let mut name_by_id: HashMap<String, String> = HashMap::new();
+
+            for proc_ in sys.processes().values() {
+                if let Some(exe) = proc_.exe() {
+                    let exe_lower = exe.to_string_lossy().to_lowercase();
+                    for (id, name, install_lower) in &watch_map {
+                        if !install_lower.is_empty() && exe_lower.starts_with(install_lower) {
+                            currently_running.insert(id.clone());
+                            name_by_id.insert(id.clone(), name.clone());
+                        }
+                    }
+                }
+            }
+
+            // Detect games that just closed
+            let closed: Vec<String> = running_ids
+                .difference(&currently_running)
+                .cloned()
+                .collect();
+
+            if !closed.is_empty() {
+                let created = backup::create_backups(
+                    &closed,
+                    "on_exit",
+                    Some("Auto-backup on game exit".to_string()),
+                    None,
+                )
+                .map(|v| v.len())
+                .unwrap_or(0);
+
+                let status = {
+                    let mut inner = exit_arc.lock().unwrap();
+                    inner.backups_created += created;
+                    if let Some(first) = closed.first() {
+                        inner.last_detected_game = name_by_id.get(first).cloned().or_else(|| Some(first.clone()));
+                    }
+                    ExitWatcherStatus {
+                        active: inner.active,
+                        watched_games_count: inner.watched_games_count,
+                        last_detected_game: inner.last_detected_game.clone(),
+                        backups_created: inner.backups_created,
+                    }
+                };
+                let _ = app.emit("exit-watcher-event", status);
+            }
+
+            running_ids = currently_running;
+        }
+    });
+
+    let mut inner = state.exit_watcher.lock().unwrap();
+    inner.task_handle = Some(handle);
+    Ok(ExitWatcherStatus {
+        active: inner.active,
+        watched_games_count: inner.watched_games_count,
+        last_detected_game: inner.last_detected_game.clone(),
+        backups_created: inner.backups_created,
+    })
+}
+
+#[tauri::command]
+pub fn stop_exit_watcher(state: State<'_, AppState>) -> ExitWatcherStatus {
+    let mut inner = state.exit_watcher.lock().unwrap();
+    if let Some(h) = inner.task_handle.take() {
+        h.abort();
+    }
+    inner.active = false;
+    ExitWatcherStatus {
+        active: false,
+        watched_games_count: inner.watched_games_count,
+        last_detected_game: inner.last_detected_game.clone(),
+        backups_created: inner.backups_created,
+    }
+}
+
+#[tauri::command]
+pub fn get_exit_watcher_status(state: State<'_, AppState>) -> ExitWatcherStatus {
+    let inner = state.exit_watcher.lock().unwrap();
+    ExitWatcherStatus {
+        active: inner.active,
+        watched_games_count: inner.watched_games_count,
+        last_detected_game: inner.last_detected_game.clone(),
+        backups_created: inner.backups_created,
+    }
+}
+
+#[tauri::command]
 pub fn detect_cloud_providers() -> Vec<CloudProviderInfo> {
     synclink::detect_cloud_providers()
 }
@@ -252,6 +441,26 @@ pub fn detect_cloud_providers() -> Vec<CloudProviderInfo> {
 #[tauri::command]
 pub fn list_sync_links() -> Vec<SyncLinkRecord> {
     synclink::list_sync_links()
+}
+
+#[tauri::command]
+pub fn scan_cloud_relinkable(cloud_root: String) -> Vec<CloudRelinkCandidate> {
+    synclink::scan_cloud_relinkable(&cloud_root)
+}
+
+#[tauri::command]
+pub fn check_sync_tools() -> SyncToolStatus {
+    synclink::check_sync_tools()
+}
+
+#[tauri::command]
+pub fn sync_with_git(remote_url: String) -> Result<String, String> {
+    synclink::sync_backup_dir_with_git(&remote_url)
+}
+
+#[tauri::command]
+pub fn sync_with_rclone(remote_target: String) -> Result<String, String> {
+    synclink::sync_backup_dir_with_rclone(&remote_target)
 }
 
 #[tauri::command]
@@ -393,4 +602,53 @@ pub fn get_logs() -> Vec<TaskLogEntry> {
 #[tauri::command]
 pub fn clear_logs() -> Result<(), String> {
     storage::clear_logs()
+}
+
+#[derive(Deserialize)]
+struct GithubRelease {
+    tag_name: String,
+    html_url: String,
+    body: Option<String>,
+}
+
+#[tauri::command]
+pub async fn check_app_update() -> Result<AppUpdateInfo, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let client = reqwest::Client::builder()
+        .user_agent("GameSaveCraft/2.0")
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+
+    let resp = client
+        .get("https://api.github.com/repos/Henrique1601/GameSaveCraft/releases/latest")
+        .send()
+        .await
+        .map_err(|e| format!("Failed checking GitHub Releases: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Ok(AppUpdateInfo {
+            current_version: current.clone(),
+            latest_version: current,
+            has_update: false,
+            release_url: "https://github.com/Henrique1601/GameSaveCraft/releases".to_string(),
+            notes: "No newer release published yet.".to_string(),
+        });
+    }
+
+    let body = resp
+        .text()
+        .await
+        .map_err(|e| format!("Failed reading release response: {e}"))?;
+    let rel: GithubRelease = serde_json::from_str(&body)
+        .map_err(|e| format!("Invalid release JSON: {e}"))?;
+    let latest_clean = rel.tag_name.trim_start_matches('v').to_string();
+    let has_update = latest_clean != current;
+
+    Ok(AppUpdateInfo {
+        current_version: current,
+        latest_version: latest_clean,
+        has_update,
+        release_url: rel.html_url,
+        notes: rel.body.unwrap_or_default(),
+    })
 }

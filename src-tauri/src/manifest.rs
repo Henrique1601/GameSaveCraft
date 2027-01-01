@@ -80,6 +80,7 @@ fn game(
         backup_warning: backup_warning.map(|s| s.to_string()),
         restore_warning: None,
         install_dir: None,
+        install_dirs: vec![name.to_string()],
     }
 }
 
@@ -96,6 +97,21 @@ pub fn slugify_id(name: &str) -> String {
         }
     }
     out.trim_matches('-').to_string()
+}
+
+pub fn emulator_catalog() -> Vec<GameRule> {
+    vec![
+        game("RetroArch (Saves & States)", None, "Emulator", vec!["%APPDATA%\\RetroArch\\saves", "%APPDATA%\\RetroArch\\states", "C:\\RetroArch-Win64\\saves"], None),
+        game("PCSX2 (PS2 Memory Cards)", None, "Emulator", vec!["%DOCUMENTS%\\PCSX2\\memcards", "%DOCUMENTS%\\PCSX2\\sstates"], None),
+        game("RPCS3 (PS3 Saves)", None, "Emulator", vec!["%APPDATA%\\rpcs3\\dev_hdd0\\home\\*\\savedata"], None),
+        game("Dolphin (GameCube & Wii)", None, "Emulator", vec!["%DOCUMENTS%\\Dolphin Emulator\\GC", "%DOCUMENTS%\\Dolphin Emulator\\Wii\\title", "%APPDATA%\\Dolphin Emulator\\GC"], None),
+        game("Cemu (Wii U Saves)", None, "Emulator", vec!["%APPDATA%\\Cemu\\mlc01\\usr\\save"], None),
+        game("PPSSPP (PSP Saves)", None, "Emulator", vec!["%DOCUMENTS%\\PPSSPP\\PSP\\SAVEDATA", "%DOCUMENTS%\\PPSSPP\\PSP\\PPSSPP_STATE"], None),
+        game("Ryujinx (Switch Saves)", None, "Emulator", vec!["%APPDATA%\\Ryujinx\\bis\\user\\save"], None),
+        game("Yuzu / Eden (Switch Saves)", None, "Emulator", vec!["%APPDATA%\\yuzu\\nand\\user\\save", "%APPDATA%\\eden\\nand\\user\\save"], None),
+        game("Citra / Azahar (3DS Saves)", None, "Emulator", vec!["%APPDATA%\\Citra\\sdmc", "%APPDATA%\\Azahar\\sdmc"], None),
+        game("DuckStation (PS1 Memory Cards)", None, "Emulator", vec!["%DOCUMENTS%\\DuckStation\\memcards", "%DOCUMENTS%\\DuckStation\\savestates"], None),
+    ]
 }
 
 pub fn starter_catalog() -> Vec<GameRule> {
@@ -222,7 +238,11 @@ pub fn parse_ludusavi_yaml(yaml_content: &str) -> Result<Vec<GameRule>, String> 
             store_tags.push("PC".to_string());
         }
 
-        let install_dir = entry.install_dir.keys().next().cloned();
+        let mut install_dirs: Vec<String> = entry.install_dir.keys().cloned().collect();
+        if !install_dirs.iter().any(|d| d.eq_ignore_ascii_case(&name)) {
+            install_dirs.push(name.clone());
+        }
+        let install_dir = install_dirs.first().cloned();
 
         rules.push(GameRule {
             id: slugify_id(&name),
@@ -236,6 +256,7 @@ pub fn parse_ludusavi_yaml(yaml_content: &str) -> Result<Vec<GameRule>, String> 
             backup_warning: None,
             restore_warning: None,
             install_dir,
+            install_dirs,
         });
     }
 
@@ -257,17 +278,26 @@ pub fn load_combined_rules() -> (Vec<GameRule>, ManifestStatus) {
             Some(list) if !list.is_empty() => (list, "Ludusavi Open Manifest".to_string(), modified),
             _ => (
                 starter_catalog(),
-                "Built-in Starter Catalog (42 games)".to_string(),
+                "Built-in Starter Catalog".to_string(),
                 None,
             ),
         }
     } else {
         (
             starter_catalog(),
-            "Built-in Starter Catalog (42 games)".to_string(),
+            "Built-in Starter Catalog".to_string(),
             None,
         )
     };
+
+    // Always include native Emulator detection catalog
+    let mut existing_ids: std::collections::HashSet<String> =
+        official.iter().map(|r| r.id.clone()).collect();
+    for emu in emulator_catalog() {
+        if existing_ids.insert(emu.id.clone()) {
+            official.push(emu);
+        }
+    }
 
     // Merge user custom rules (custom overrides official by matching lowercase name)
     let custom = storage::load_custom_rules();
@@ -303,7 +333,7 @@ pub fn load_combined_rules() -> (Vec<GameRule>, ManifestStatus) {
 
 pub async fn sync_remote_manifest(url: &str) -> Result<ManifestStatus, String> {
     let client = reqwest::Client::builder()
-        .user_agent("GameSaveCraft/1.0 (Open-Source)")
+        .user_agent("GameSaveCraft/2.0 (Open-Source)")
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
 
@@ -322,7 +352,6 @@ pub async fn sync_remote_manifest(url: &str) -> Result<ManifestStatus, String> {
         .await
         .map_err(|e| format!("Failed to read manifest response: {e}"))?;
 
-    // Validate YAML before saving
     let parsed = parse_ludusavi_yaml(&body)?;
     if parsed.is_empty() {
         return Err("Downloaded manifest contained no valid Windows game entries".to_string());
@@ -376,6 +405,8 @@ mod tests {
         - os: windows
   steam:
     id: 123456
+  installDir:
+    TestGameDir: {}
 "#;
         let rules = parse_ludusavi_yaml(sample).expect("YAML should parse");
         assert_eq!(rules.len(), 1);
@@ -385,5 +416,6 @@ mod tests {
         assert_eq!(rules[0].directories[0].path_template, "<winAppData>/TestGame/Saves");
         assert_eq!(rules[0].registry_keys.len(), 1);
         assert_eq!(rules[0].registry_keys[0].hive, "HKCU");
+        assert!(rules[0].install_dirs.contains(&"TestGameDir".to_string()));
     }
 }
