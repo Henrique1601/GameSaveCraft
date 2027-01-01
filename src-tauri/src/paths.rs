@@ -173,6 +173,53 @@ impl InstallIndex {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct SteamEmuIndex {
+    pub by_steam_id: HashMap<u64, Vec<(String, PathBuf)>>,
+}
+
+impl SteamEmuIndex {
+    pub fn discover(app_data: &str, local_app_data: &str, public: &str, docs: &[String]) -> Self {
+        let mut idx = Self::default();
+        let mut roots: Vec<(&str, PathBuf)> = vec![
+            ("CODEX", PathBuf::from(public).join("Documents").join("Steam").join("CODEX")),
+            ("RUNE", PathBuf::from(public).join("Documents").join("Steam").join("RUNE")),
+            ("OnlineFix", PathBuf::from(public).join("Documents").join("OnlineFix")),
+            ("Goldberg", PathBuf::from(app_data).join("Goldberg SteamEmu Saves")),
+            ("GSE", PathBuf::from(app_data).join("GSE Saves")),
+            ("EMPRESS", PathBuf::from(app_data).join("EMPRESS")),
+            ("CODEX", PathBuf::from(app_data).join("Steam").join("CODEX")),
+            ("SKIDROW", PathBuf::from(local_app_data).join("SKIDROW")),
+        ];
+        for d in docs {
+            roots.push(("CODEX", PathBuf::from(d).join("Steam").join("CODEX")));
+            roots.push(("RUNE", PathBuf::from(d).join("Steam").join("RUNE")));
+        }
+
+        for (provider, root) in roots {
+            if let Ok(entries) = fs::read_dir(&root) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if !p.is_dir() {
+                        continue;
+                    }
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if let Ok(id) = name.parse::<u64>() {
+                        if id > 0 {
+                            let list = idx.by_steam_id.entry(id).or_default();
+                            if !list.iter().any(|(_, existing)| existing == &p) {
+                                list.push((provider.to_string(), p));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        idx
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PathEnv {
     pub app_data: String,
@@ -187,6 +234,7 @@ pub struct PathEnv {
     pub steam_libraries: Vec<String>,
     pub steam_user_ids: Vec<String>,
     pub install_index: InstallIndex,
+    pub steamemu_index: SteamEmuIndex,
 }
 
 impl PathEnv {
@@ -253,6 +301,8 @@ impl PathEnv {
             .unwrap_or_default();
 
         let install_index = InstallIndex::discover(&steam_libraries);
+        let steamemu_index =
+            SteamEmuIndex::discover(&app_data, &local_app_data, &public, &documents_dirs);
 
         Self {
             app_data,
@@ -267,7 +317,20 @@ impl PathEnv {
             steam_libraries,
             steam_user_ids,
             install_index,
+            steamemu_index,
         }
+    }
+
+    pub fn find_steamemu_paths(&self, steam_id: u64) -> Vec<(String, String)> {
+        self.steamemu_index
+            .by_steam_id
+            .get(&steam_id)
+            .map(|list| {
+                list.iter()
+                    .map(|(prov, p)| (prov.clone(), p.to_string_lossy().to_string()))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub fn expand_template(
@@ -584,6 +647,7 @@ mod tests {
             steam_libraries: vec!["C:\\Steam".to_string(), "D:\\SteamLibrary".to_string()],
             steam_user_ids: vec!["12345".to_string()],
             install_index: InstallIndex::default(),
+            steamemu_index: SteamEmuIndex::default(),
         };
 
         assert_eq!(

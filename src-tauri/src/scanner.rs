@@ -84,6 +84,7 @@ fn resolve_game(
     rule: &GameRule,
     env: &PathEnv,
     snapshot_stats: &HashMap<String, (usize, Option<String>)>,
+    detect_steamemu: bool,
 ) -> Option<DetectedGame> {
     let mut seen_paths = HashSet::new();
     let mut resolved_paths = Vec::new();
@@ -168,6 +169,50 @@ fn resolve_game(
         }
     }
 
+    let official_path_count = resolved_paths.len();
+    let mut found_steamemu = false;
+
+    if detect_steamemu {
+        if let Some(sid) = rule.steam_id {
+            for (provider, emu_path) in env.find_steamemu_paths(sid) {
+                let norm = emu_path.to_lowercase();
+                if seen_paths.contains(&norm) {
+                    continue;
+                }
+                let p = Path::new(&emu_path);
+                if !p.exists() {
+                    continue;
+                }
+                let (size_bytes, file_count, mtime) = measure_path(p);
+                if file_count == 0 {
+                    continue;
+                }
+                seen_paths.insert(norm);
+                found_steamemu = true;
+                total_size += size_bytes;
+                total_files += file_count;
+                if let Some(m) = &mtime {
+                    if latest_mod.as_ref().map(|l| m > l).unwrap_or(true) {
+                        latest_mod = Some(m.clone());
+                    }
+                }
+                let (is_junc, target) = is_junction_path(p);
+                resolved_paths.push(ResolvedSavePath {
+                    path: emu_path,
+                    template: format!("SteamEmu:{provider}/{sid}"),
+                    size_bytes,
+                    file_count,
+                    last_modified: mtime,
+                    is_junction: is_junc,
+                    junction_target: target,
+                    include_globs: Vec::new(),
+                    exclude_globs: Vec::new(),
+                    recursive: true,
+                });
+            }
+        }
+    }
+
     let mut resolved_registry = Vec::new();
     for reg in &rule.registry_keys {
         if let Some(found) = inspect_registry_key(&reg.hive, &reg.key_path, &reg.values) {
@@ -181,6 +226,8 @@ fn resolve_game(
 
     let store = if !rule.is_official {
         "Custom".to_string()
+    } else if found_steamemu && official_path_count == 0 {
+        "Non-Steam".to_string()
     } else if let Some(first) = rule.store_tags.first() {
         first.clone()
     } else if rule.steam_id.is_some() {
@@ -237,10 +284,11 @@ pub fn scan_games() -> Vec<DetectedGame> {
         }
     }
 
+    let detect_steamemu = settings.detect_steamemu;
     let mut detected: Vec<DetectedGame> = rules
         .par_iter()
         .filter(|r| !ignored.contains(&r.id))
-        .filter_map(|r| resolve_game(r, &env, &snapshot_stats))
+        .filter_map(|r| resolve_game(r, &env, &snapshot_stats, detect_steamemu))
         .collect();
 
     detected.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));

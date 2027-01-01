@@ -57,7 +57,7 @@ export function Sidebar({
           <h1 className="truncate text-base font-semibold tracking-tight text-white">
             GameSaveCraft
           </h1>
-          <p className="text-[11px] font-medium text-emerald-400">v2.0 · Open-Source</p>
+          <p className="text-[11px] font-medium text-emerald-400">v3.0 · Open-Source</p>
         </div>
       </div>
 

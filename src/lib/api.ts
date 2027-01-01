@@ -1,13 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
   AppSettings,
   AppUpdateInfo,
   BackupSnapshot,
+  CasStats,
   CloudProviderInfo,
   CloudRelinkCandidate,
   DetectedGame,
   DriveInfo,
+  EncryptionStatus,
   ExitWatcherStatus,
   GameRule,
   GameplayWatcherStatus,
@@ -16,7 +18,9 @@ import type {
   InstalledGame,
   LauncherStatus,
   ManifestStatus,
+  MigrationCandidate,
   MovedGameRecord,
+  SaveHealthReport,
   SaveProfile,
   ScheduledTaskConfig,
   SnapshotFileDiff,
@@ -52,6 +56,11 @@ const DEFAULT_SETTINGS: AppSettings = {
   auto_backup_on_exit: false,
   git_sync_remote: null,
   rclone_remote: null,
+  compression_codec: "zstd",
+  deduplicate_blobs: true,
+  encryption_enabled: false,
+  guardian_enabled: true,
+  detect_steamemu: true,
 };
 
 export const api = {
@@ -86,6 +95,51 @@ export const api = {
     }),
   deleteSnapshot: (snapshotId: string) =>
     safeInvoke<void>("delete_snapshot", { snapshotId }),
+  checkGameHealth: (gameId: string) =>
+    safeInvoke<SaveHealthReport>("check_game_health", { gameId }),
+  checkAllHealth: () =>
+    safeInvoke<SaveHealthReport[]>("check_all_health", undefined, []),
+  getCasStats: () =>
+    safeInvoke<CasStats>("get_cas_stats", undefined, {
+      total_blobs: 0,
+      total_bytes_on_disk: 0,
+      total_logical_bytes: 0,
+      saved_bytes: 0,
+    }),
+  setMasterPassword: (password: string) =>
+    safeInvoke<EncryptionStatus>("set_master_password", { password }),
+  clearMasterPassword: () =>
+    safeInvoke<EncryptionStatus>("clear_master_password"),
+  getEncryptionStatus: () =>
+    safeInvoke<EncryptionStatus>("get_encryption_status", undefined, {
+      enabled: false,
+      unlocked: false,
+    }),
+  exportSaveBundle: (gameId: string, destPath: string) =>
+    safeInvoke<string>("export_save_bundle", { gameId, destPath }),
+  importSaveBundle: (bundlePath: string, restoreImmediately = false) =>
+    safeInvoke<string>("import_save_bundle", { bundlePath, restoreImmediately }),
+  listMigrationTargets: (gameId: string) =>
+    safeInvoke<MigrationCandidate[]>("list_migration_targets", { gameId }, []),
+  migrateSaveFolder: (sourcePath: string, targetPath: string, gameName: string) =>
+    safeInvoke<string>("migrate_save_folder", { sourcePath, targetPath, gameName }),
+  saveBundleFile: async (defaultName: string): Promise<string | null> => {
+    if (!isTauri()) return null;
+    const selected = await save({
+      defaultPath: `${defaultName}.gscbundle`,
+      filters: [{ name: "GameSaveCraft Bundle", extensions: ["gscbundle"] }],
+    });
+    return typeof selected === "string" ? selected : null;
+  },
+  pickBundleFile: async (): Promise<string | null> => {
+    if (!isTauri()) return null;
+    const selected = await open({
+      multiple: false,
+      title: "Select Portable .gscbundle",
+      filters: [{ name: "GameSaveCraft Bundle", extensions: ["gscbundle", "zip"] }],
+    });
+    return typeof selected === "string" ? selected : null;
+  },
   inspectGsba: (path: string) => safeInvoke<GsbaPreview>("inspect_gsba", { path }),
   importGsba: (path: string, targetDir?: string, convertToSnapshot = true) =>
     safeInvoke<string>("import_gsba", {

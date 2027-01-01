@@ -1,8 +1,16 @@
-import { useState } from "react";
-import { DownloadCloud, FolderOpen, RefreshCw, Save, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { DownloadCloud, FolderOpen, Lock, RefreshCw, Save, Trash2, Unlock } from "lucide-react";
 import { api } from "../lib/api";
-import { formatDateTime } from "../lib/format";
-import type { AppLanguage, AppSettings, AppUpdateInfo, ManifestStatus, TaskLogEntry } from "../types";
+import { formatBytes, formatDateTime } from "../lib/format";
+import type {
+  AppLanguage,
+  AppSettings,
+  AppUpdateInfo,
+  CasStats,
+  EncryptionStatus,
+  ManifestStatus,
+  TaskLogEntry,
+} from "../types";
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -27,6 +35,25 @@ export function SettingsView({
   const [logFilter, setLogFilter] = useState("all");
   const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [casStats, setCasStats] = useState<CasStats | null>(null);
+  const [encStatus, setEncStatus] = useState<EncryptionStatus>({ enabled: false, unlocked: false });
+  const [masterPwd, setMasterPwd] = useState("");
+
+  useEffect(() => {
+    void api.getCasStats().then(setCasStats);
+    void api.getEncryptionStatus().then(setEncStatus);
+  }, []);
+
+  const handleUnlock = async () => {
+    if (!masterPwd) return;
+    const st = await api.setMasterPassword(masterPwd);
+    setEncStatus(st);
+    setMasterPwd("");
+  };
+
+  const handleLock = async () => {
+    setEncStatus(await api.clearMasterPassword());
+  };
 
   const handlePickBackupDir = async () => {
     const dir = await api.pickFolder("Select Backup Storage Folder");
@@ -102,10 +129,27 @@ export function SettingsView({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div>
+            <label className="mb-1.5 block text-xs text-slate-400">Codec de Compressão</label>
+            <select
+              value={draft.compression_codec || "zstd"}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  compression_codec: e.target.value as "zstd" | "deflate" | "store",
+                })
+              }
+              className="w-full rounded-xl border border-[#242c40] bg-[#090b10] px-3 py-2 text-xs text-white outline-none"
+            >
+              <option value="zstd">Zstd (Recomendado — rápido & menor)</option>
+              <option value="deflate">Deflate (ZIP clássico)</option>
+              <option value="store">Sem compressão</option>
+            </select>
+          </div>
           <div>
             <label className="mb-1.5 flex justify-between text-xs text-slate-400">
-              <span>Nível de Compressão ZIP</span>
+              <span>Nível de Compressão</span>
               <span className="font-semibold text-indigo-300">{draft.compression_level}</span>
             </label>
             <input
@@ -137,6 +181,42 @@ export function SettingsView({
         </div>
 
         <div className="flex flex-wrap gap-6 pt-1 text-xs text-slate-300">
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={draft.deduplicate_blobs}
+              onChange={(e) => setDraft({ ...draft, deduplicate_blobs: e.target.checked })}
+              className="accent-indigo-500"
+            />
+            Deduplicação CAS (`_cas/*.zst`)
+          </label>
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={draft.guardian_enabled}
+              onChange={(e) => setDraft({ ...draft, guardian_enabled: e.target.checked })}
+              className="accent-indigo-500"
+            />
+            Save Guardian (anti-corrupção)
+          </label>
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={draft.detect_steamemu}
+              onChange={(e) => setDraft({ ...draft, detect_steamemu: e.target.checked })}
+              className="accent-indigo-500"
+            />
+            Detectar Non-Steam / SteamEmu (RUNE/Goldberg/GSE)
+          </label>
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={draft.encryption_enabled}
+              onChange={(e) => setDraft({ ...draft, encryption_enabled: e.target.checked })}
+              className="accent-indigo-500"
+            />
+            Criptografia AES-256-GCM
+          </label>
           <label className="flex cursor-pointer items-center gap-2">
             <input
               type="checkbox"
@@ -181,6 +261,58 @@ export function SettingsView({
             />
             Modo Portátil (`portable.flag`)
           </label>
+        </div>
+      </div>
+
+      {/* CAS Stats & AES-256-GCM Vault */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="rounded-2xl border border-[#242c40] bg-[#111520] p-5 text-xs">
+          <h3 className="text-sm font-semibold text-white">Economia CAS + Zstd</h3>
+          {casStats ? (
+            <div className="mt-2 space-y-1 text-slate-400">
+              <div>Blobs únicos: <span className="font-semibold text-white">{casStats.total_blobs}</span></div>
+              <div>Em disco: <span className="font-semibold text-white">{formatBytes(casStats.total_bytes_on_disk)}</span></div>
+              <div>Economizado: <span className="font-semibold text-emerald-400">{formatBytes(casStats.saved_bytes)}</span></div>
+            </div>
+          ) : (
+            <p className="mt-2 text-slate-500">Sem blobs CAS ainda.</p>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-amber-500/30 bg-[#111520] p-5 text-xs">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-white">Cofre Zero-Knowledge (AES-256-GCM)</h3>
+            <span className={encStatus.unlocked ? "text-emerald-400" : "text-amber-400"}>
+              {encStatus.unlocked ? "Desbloqueado" : "Bloqueado"}
+            </span>
+          </div>
+          <div className="mt-3 flex gap-2">
+            {encStatus.unlocked ? (
+              <button
+                onClick={handleLock}
+                className="flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 font-semibold text-white hover:bg-amber-500"
+              >
+                <Lock className="h-3.5 w-3.5" /> Bloquear Cofre
+              </button>
+            ) : (
+              <>
+                <input
+                  type="password"
+                  value={masterPwd}
+                  onChange={(e) => setMasterPwd(e.target.value)}
+                  placeholder="Senha mestra da sessão..."
+                  className="flex-1 rounded-xl border border-[#242c40] bg-[#090b10] px-3 py-2 text-white outline-none"
+                />
+                <button
+                  onClick={handleUnlock}
+                  disabled={!masterPwd}
+                  className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 font-semibold text-white hover:bg-emerald-500 disabled:opacity-40"
+                >
+                  <Unlock className="h-3.5 w-3.5" /> Destravar
+                </button>
+              </>
+            )}
+          </div>
         </div>
       </div>
 

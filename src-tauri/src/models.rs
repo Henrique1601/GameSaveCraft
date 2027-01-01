@@ -19,6 +19,10 @@ fn default_language() -> String {
     "pt-BR".to_string()
 }
 
+fn default_codec() -> String {
+    "zstd".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RegistryRule {
     pub hive: String,
@@ -108,6 +112,12 @@ pub struct BackupSnapshot {
     pub sha256: String,
     pub note: Option<String>,
     pub source: String,
+    #[serde(default)]
+    pub encrypted: bool,
+    #[serde(default)]
+    pub deduplicated: bool,
+    #[serde(default = "default_codec")]
+    pub codec: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -233,6 +243,16 @@ pub struct AppSettings {
     pub git_sync_remote: Option<String>,
     #[serde(default)]
     pub rclone_remote: Option<String>,
+    #[serde(default = "default_codec")]
+    pub compression_codec: String,
+    #[serde(default = "default_true")]
+    pub deduplicate_blobs: bool,
+    #[serde(default)]
+    pub encryption_enabled: bool,
+    #[serde(default = "default_true")]
+    pub guardian_enabled: bool,
+    #[serde(default = "default_true")]
+    pub detect_steamemu: bool,
 }
 
 impl Default for AppSettings {
@@ -256,6 +276,11 @@ impl Default for AppSettings {
             auto_backup_on_exit: false,
             git_sync_remote: None,
             rclone_remote: None,
+            compression_codec: default_codec(),
+            deduplicate_blobs: true,
+            encryption_enabled: false,
+            guardian_enabled: true,
+            detect_steamemu: true,
         }
     }
 }
@@ -335,4 +360,37 @@ pub struct AppUpdateInfo {
     pub has_update: bool,
     pub release_url: String,
     pub notes: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SaveHealthReport {
+    pub game_id: String,
+    pub game_name: String,
+    pub status: String, // "healthy" | "warning" | "critical"
+    pub issues: Vec<String>,
+    pub zero_byte_count: usize,
+    pub locked_count: usize,
+    pub size_drop_percent: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MigrationCandidate {
+    pub label: String,
+    pub path: String,
+    pub exists: bool,
+    pub file_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CasStats {
+    pub total_blobs: usize,
+    pub total_bytes_on_disk: u64,
+    pub total_logical_bytes: u64,
+    pub saved_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EncryptionStatus {
+    pub enabled: bool,
+    pub unlocked: bool,
 }

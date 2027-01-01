@@ -9,12 +9,13 @@ use tauri::{AppHandle, Emitter, State};
 use tokio::task::JoinHandle;
 
 use crate::models::{
-    AppSettings, AppUpdateInfo, BackupSnapshot, CloudProviderInfo, CloudRelinkCandidate,
-    DetectedGame, DriveInfo, ExitWatcherStatus, GameRule, GameplayWatcherStatus, GsbaBatchResult,
-    GsbaPreview, InstalledGame, LauncherStatus, ManifestStatus, MovedGameRecord, SaveProfile,
-    ScheduledTaskConfig, SnapshotFileDiff, SyncLinkRecord, SyncToolStatus, TaskLogEntry,
+    AppSettings, AppUpdateInfo, BackupSnapshot, CasStats, CloudProviderInfo, CloudRelinkCandidate,
+    DetectedGame, DriveInfo, EncryptionStatus, ExitWatcherStatus, GameRule, GameplayWatcherStatus,
+    GsbaBatchResult, GsbaPreview, InstalledGame, LauncherStatus, ManifestStatus,
+    MigrationCandidate, MovedGameRecord, SaveHealthReport, SaveProfile, ScheduledTaskConfig,
+    SnapshotFileDiff, SyncLinkRecord, SyncToolStatus, TaskLogEntry,
 };
-use crate::{backup, manifest, profiles, scanner, scheduler, spreader, storage, synclink};
+use crate::{backup, guardian, manifest, migrator, profiles, scanner, scheduler, spreader, storage, synclink};
 
 pub struct WatcherInner {
     pub active: bool,
@@ -63,6 +64,7 @@ impl Default for ExitWatcherInner {
 pub struct AppState {
     pub watcher: Arc<Mutex<WatcherInner>>,
     pub exit_watcher: Arc<Mutex<ExitWatcherInner>>,
+    pub master_password: Arc<Mutex<Option<String>>>,
 }
 
 impl Default for AppState {
@@ -70,6 +72,7 @@ impl Default for AppState {
         Self {
             watcher: Arc::new(Mutex::new(WatcherInner::default())),
             exit_watcher: Arc::new(Mutex::new(ExitWatcherInner::default())),
+            master_password: Arc::new(Mutex::new(None)),
         }
     }
 }
@@ -93,10 +96,12 @@ pub fn scan_games() -> Vec<DetectedGame> {
 
 #[tauri::command]
 pub fn create_backups(
+    state: State<'_, AppState>,
     game_ids: Vec<String>,
     note: Option<String>,
 ) -> Result<Vec<BackupSnapshot>, String> {
-    backup::create_backups(&game_ids, "native", note, None)
+    let pwd = state.master_password.lock().unwrap().clone();
+    backup::create_backups_with_password(&game_ids, "native", note, None, pwd.as_deref())
 }
 
 #[tauri::command]
@@ -105,25 +110,119 @@ pub fn list_snapshots() -> Vec<BackupSnapshot> {
 }
 
 #[tauri::command]
-pub fn inspect_snapshot_diff(snapshot_id: String) -> Result<Vec<SnapshotFileDiff>, String> {
-    backup::inspect_snapshot_diff(&snapshot_id)
+pub fn inspect_snapshot_diff(
+    state: State<'_, AppState>,
+    snapshot_id: String,
+) -> Result<Vec<SnapshotFileDiff>, String> {
+    let pwd = state.master_password.lock().unwrap().clone();
+    backup::inspect_snapshot_diff(&snapshot_id, pwd.as_deref())
 }
 
 #[tauri::command]
 pub fn restore_snapshot(
+    state: State<'_, AppState>,
     snapshot_id: String,
     create_pre_restore: Option<bool>,
 ) -> Result<String, String> {
-    backup::restore_snapshot(&snapshot_id, create_pre_restore)
+    let pwd = state.master_password.lock().unwrap().clone();
+    backup::restore_snapshot_selective(&snapshot_id, Vec::new(), create_pre_restore, pwd.as_deref())
 }
 
 #[tauri::command]
 pub fn restore_snapshot_selective(
+    state: State<'_, AppState>,
     snapshot_id: String,
     selected_entries: Vec<String>,
     create_pre_restore: Option<bool>,
 ) -> Result<String, String> {
-    backup::restore_snapshot_selective(&snapshot_id, selected_entries, create_pre_restore)
+    let pwd = state.master_password.lock().unwrap().clone();
+    backup::restore_snapshot_selective(&snapshot_id, selected_entries, create_pre_restore, pwd.as_deref())
+}
+
+#[tauri::command]
+pub fn check_game_health(game_id: String) -> Result<SaveHealthReport, String> {
+    let games = scanner::scan_games();
+    let game = games
+        .iter()
+        .find(|g| g.id == game_id)
+        .ok_or_else(|| "Game not found".to_string())?;
+    Ok(guardian::inspect_game_health(game))
+}
+
+#[tauri::command]
+pub fn check_all_health() -> Vec<SaveHealthReport> {
+    scanner::scan_games()
+        .iter()
+        .map(guardian::inspect_game_health)
+        .collect()
+}
+
+#[tauri::command]
+pub fn get_cas_stats() -> CasStats {
+    backup::compute_cas_stats()
+}
+
+#[tauri::command]
+pub fn set_master_password(
+    state: State<'_, AppState>,
+    password: String,
+) -> Result<EncryptionStatus, String> {
+    if password.is_empty() {
+        return Err("Master password cannot be empty".to_string());
+    }
+    *state.master_password.lock().unwrap() = Some(password);
+    let settings = storage::load_settings();
+    Ok(EncryptionStatus {
+        enabled: settings.encryption_enabled,
+        unlocked: true,
+    })
+}
+
+#[tauri::command]
+pub fn clear_master_password(state: State<'_, AppState>) -> EncryptionStatus {
+    *state.master_password.lock().unwrap() = None;
+    let settings = storage::load_settings();
+    EncryptionStatus {
+        enabled: settings.encryption_enabled,
+        unlocked: false,
+    }
+}
+
+#[tauri::command]
+pub fn get_encryption_status(state: State<'_, AppState>) -> EncryptionStatus {
+    let unlocked = state.master_password.lock().unwrap().is_some();
+    let settings = storage::load_settings();
+    EncryptionStatus {
+        enabled: settings.encryption_enabled,
+        unlocked,
+    }
+}
+
+#[tauri::command]
+pub fn export_save_bundle(game_id: String, dest_path: String) -> Result<String, String> {
+    backup::export_save_bundle(&game_id, &dest_path)
+}
+
+#[tauri::command]
+pub fn import_save_bundle(
+    bundle_path: String,
+    restore_immediately: Option<bool>,
+) -> Result<String, String> {
+    backup::import_save_bundle(&bundle_path, restore_immediately.unwrap_or(false))
+}
+
+#[tauri::command]
+pub fn list_migration_targets(game_id: String) -> Result<Vec<MigrationCandidate>, String> {
+    migrator::list_migration_targets(&game_id)
+}
+
+#[tauri::command]
+pub fn migrate_save_folder(
+    source_path: String,
+    target_path: String,
+    game_name: String,
+) -> Result<String, String> {
+    migrator::migrate_save_folder(&source_path, &target_path, &game_name)
 }
 
 #[tauri::command]

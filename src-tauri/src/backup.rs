@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -12,12 +12,23 @@ use walkdir::WalkDir;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+use crate::crypto;
+use crate::guardian;
 use crate::models::{
-    BackupSnapshot, DetectedGame, GsbaBatchItemResult, GsbaBatchResult, GsbaPreview,
+    BackupSnapshot, CasStats, DetectedGame, GsbaBatchItemResult, GsbaBatchResult, GsbaPreview,
     ResolvedRegistryKey, SnapshotFileDiff,
 };
+use crate::paths::PathEnv;
 use crate::scanner;
 use crate::storage;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CasFileRef {
+    pub index: usize,
+    pub rel_path: String,
+    pub sha256: String,
+    pub size_bytes: u64,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct SnapshotManifestFile {
@@ -28,6 +39,8 @@ struct SnapshotManifestFile {
     pub source: String,
     pub path_mappings: Vec<PathMapping>,
     pub registry_dump: Vec<RegistryDumpEntry>,
+    #[serde(default)]
+    pub cas_files: Vec<CasFileRef>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -135,6 +148,12 @@ fn restore_registry_entries(_dumps: &[RegistryDumpEntry]) -> Result<(), String> 
     Ok(())
 }
 
+pub fn sha256_bytes(data: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    format!("{:x}", hasher.finalize())
+}
+
 pub fn compute_sha256(path: &Path) -> Result<String, String> {
     let mut file = File::open(path).map_err(|e| format!("SHA256 open failed: {e}"))?;
     let mut hasher = Sha256::new();
@@ -149,6 +168,90 @@ pub fn compute_sha256(path: &Path) -> Result<String, String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
+fn cas_blob_path(backup_dir: &Path, hash: &str) -> PathBuf {
+    let prefix = if hash.len() >= 2 { &hash[..2] } else { "00" };
+    backup_dir.join("_cas").join(prefix).join(format!("{hash}.zst"))
+}
+
+fn store_cas_blob(backup_dir: &Path, data: &[u8], level: i32) -> Result<String, String> {
+    let hash = sha256_bytes(data);
+    let blob_path = cas_blob_path(backup_dir, &hash);
+    if blob_path.exists() {
+        return Ok(hash);
+    }
+    if let Some(parent) = blob_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("CAS dir error: {e}"))?;
+    }
+    let compressed = zstd::encode_all(Cursor::new(data), level)
+        .map_err(|e| format!("Zstd encode failed: {e}"))?;
+    fs::write(&blob_path, compressed).map_err(|e| format!("CAS write failed: {e}"))?;
+    Ok(hash)
+}
+
+fn read_cas_blob(backup_dir: &Path, hash: &str) -> Result<Vec<u8>, String> {
+    let blob_path = cas_blob_path(backup_dir, hash);
+    if !blob_path.exists() {
+        return Err(format!("CAS blob missing: {hash}"));
+    }
+    let raw = fs::read(&blob_path).map_err(|e| format!("CAS read failed: {e}"))?;
+    zstd::decode_all(Cursor::new(raw)).map_err(|e| format!("Zstd decode failed: {e}"))
+}
+
+pub fn compute_cas_stats() -> CasStats {
+    let settings = storage::load_settings();
+    let cas_dir = PathBuf::from(&settings.backup_dir).join("_cas");
+    let mut total_blobs = 0usize;
+    let mut total_bytes_on_disk = 0u64;
+
+    if cas_dir.exists() {
+        for entry in WalkDir::new(&cas_dir).into_iter().filter_map(|e| e.ok()) {
+            if entry.file_type().is_file() {
+                total_blobs += 1;
+                total_bytes_on_disk += entry.metadata().map(|m| m.len()).unwrap_or(0);
+            }
+        }
+    }
+
+    let snapshots = storage::load_snapshots();
+    let total_logical_bytes: u64 = snapshots
+        .iter()
+        .filter(|s| s.deduplicated)
+        .map(|s| s.size_bytes)
+        .sum();
+    let saved_bytes = total_logical_bytes.saturating_sub(total_bytes_on_disk);
+
+    CasStats {
+        total_blobs,
+        total_bytes_on_disk,
+        total_logical_bytes,
+        saved_bytes,
+    }
+}
+
+fn zip_options_for_codec(codec: &str, compression_level: u32) -> SimpleFileOptions {
+    let level = compression_level.min(9) as i64;
+    match codec {
+        "store" => SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+        "deflate" => SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Deflated)
+            .compression_level(Some(level)),
+        _ => SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Zstd)
+            .compression_level(Some(level.max(1))),
+    }
+}
+
+fn open_snapshot_archive_bytes(archive_path: &Path, master_password: Option<&str>) -> Result<Vec<u8>, String> {
+    let raw = fs::read(archive_path)
+        .map_err(|e| format!("Failed reading archive {}: {e}", archive_path.display()))?;
+    if crypto::is_encrypted_bytes(&raw) {
+        let pwd = master_password.unwrap_or("");
+        crypto::decrypt_bytes(&raw, pwd)
+    } else {
+        Ok(raw)
+    }
+}
+
 pub fn create_snapshot_for_game(
     game: &DetectedGame,
     backup_dir: &Path,
@@ -157,147 +260,229 @@ pub fn create_snapshot_for_game(
     source: &str,
     note: Option<String>,
 ) -> Result<BackupSnapshot, String> {
-    let safe_name = storage::sanitize_filename(&game.name);
-    let game_dir = backup_dir.join(&safe_name);
-    fs::create_dir_all(&game_dir).map_err(|e| format!("Failed to create backup dir: {e}"))?;
+    let settings = storage::load_settings();
+    create_snapshot_with_options(
+        game,
+        backup_dir,
+        &settings.compression_codec,
+        compression_level,
+        max_snapshots,
+        source,
+        note,
+        settings.deduplicate_blobs,
+        None,
+        settings.guardian_enabled,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn create_snapshot_with_options(
+    game: &DetectedGame,
+    backup_dir: &Path,
+    codec: &str,
+    compression_level: u32,
+    max_snapshots: usize,
+    source: &str,
+    note: Option<String>,
+    deduplicate: bool,
+    master_password: Option<&str>,
+    guardian_enabled: bool,
+    custom_output_path: Option<&Path>,
+) -> Result<BackupSnapshot, String> {
+    // Save Guardian check for automated backups
+    if guardian_enabled && matches!(source, "on_exit" | "gameplay" | "scheduled") {
+        let report = guardian::inspect_game_health(game);
+        if report.status == "critical" {
+            let reason = report.issues.join("; ");
+            storage::append_log(
+                "guardian",
+                "warning",
+                &format!("Save Guardian blocked backup for {}", game.name),
+                &reason,
+            );
+            return Err(format!("Save Guardian blocked corrupted backup: {reason}"));
+        }
+    }
 
     let snapshot_id = Uuid::new_v4().to_string();
     let short_id: String = snapshot_id.chars().take(8).collect();
     let stamp = Utc::now().format("%Y%m%d_%H%M%S").to_string();
-    let archive_path = game_dir.join(format!("{stamp}_{short_id}.gsc.zip"));
+    let use_encrypt = master_password.map(|p| !p.is_empty()).unwrap_or(false);
 
-    let file = File::create(&archive_path)
-        .map_err(|e| format!("Failed to create archive {}: {e}", archive_path.display()))?;
-    let mut zip = ZipWriter::new(file);
+    let archive_path = if let Some(custom) = custom_output_path {
+        if let Some(parent) = custom.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed creating dir: {e}"))?;
+        }
+        custom.to_path_buf()
+    } else {
+        let safe_name = storage::sanitize_filename(&game.name);
+        let game_dir = backup_dir.join(&safe_name);
+        fs::create_dir_all(&game_dir).map_err(|e| format!("Failed to create backup dir: {e}"))?;
+        let ext = if use_encrypt { "gsc.enc" } else { "gsc.zip" };
+        game_dir.join(format!("{stamp}_{short_id}.{ext}"))
+    };
 
-    let level = compression_level.min(9) as i64;
-    let options = SimpleFileOptions::default()
-        .compression_method(if level == 0 {
-            CompressionMethod::Stored
-        } else {
-            CompressionMethod::Deflated
-        })
-        .compression_level(Some(level));
-
+    let options = zip_options_for_codec(codec, compression_level);
+    let mut zip_buf = Cursor::new(Vec::<u8>::new());
     let mut path_mappings = Vec::new();
+    let mut cas_files = Vec::new();
     let mut total_raw_bytes: u64 = 0;
     let mut file_count: usize = 0;
 
-    for (idx, sp) in game.resolved_paths.iter().enumerate() {
-        let src = Path::new(&sp.path);
-        if !src.exists() {
-            continue;
-        }
-        path_mappings.push(PathMapping {
-            index: idx,
-            original_path: sp.path.clone(),
-            is_file: src.is_file(),
-        });
+    {
+        let mut zip = ZipWriter::new(&mut zip_buf);
+        let zstd_level = (compression_level.min(9).max(1)) as i32;
 
-        if src.is_file() {
-            let file_name = src
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| "save.bin".to_string());
-            let entry_name = format!("files/{idx}/{file_name}");
-            zip.start_file(entry_name, options)
-                .map_err(|e| format!("ZIP write error: {e}"))?;
-            let mut f = File::open(src).map_err(|e| format!("Failed reading {}: {e}", src.display()))?;
-            let mut buf = Vec::new();
-            f.read_to_end(&mut buf)
-                .map_err(|e| format!("Failed reading {}: {e}", src.display()))?;
-            total_raw_bytes += buf.len() as u64;
-            file_count += 1;
-            zip.write_all(&buf).map_err(|e| format!("ZIP write error: {e}"))?;
-        } else if src.is_dir() {
-            for entry in WalkDir::new(src).into_iter().filter_map(|e| e.ok()) {
-                if !entry.file_type().is_file() {
-                    continue;
-                }
-                let rel = match entry.path().strip_prefix(src) {
-                    Ok(r) => r.to_string_lossy().replace('\\', "/"),
-                    Err(_) => continue,
-                };
-                let entry_name = format!("files/{idx}/{rel}");
-                zip.start_file(entry_name, options)
-                    .map_err(|e| format!("ZIP write error: {e}"))?;
-                let mut f = File::open(entry.path())
-                    .map_err(|e| format!("Failed reading {}: {e}", entry.path().display()))?;
-                let mut buf = Vec::new();
-                f.read_to_end(&mut buf)
-                    .map_err(|e| format!("Failed reading {}: {e}", entry.path().display()))?;
+        for (idx, sp) in game.resolved_paths.iter().enumerate() {
+            let src = Path::new(&sp.path);
+            if !src.exists() {
+                continue;
+            }
+            path_mappings.push(PathMapping {
+                index: idx,
+                original_path: sp.path.clone(),
+                is_file: src.is_file(),
+            });
+
+            if src.is_file() {
+                let file_name = src
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "save.bin".to_string());
+                let buf = fs::read(src).map_err(|e| format!("Failed reading {}: {e}", src.display()))?;
                 total_raw_bytes += buf.len() as u64;
                 file_count += 1;
-                zip.write_all(&buf).map_err(|e| format!("ZIP write error: {e}"))?;
+
+                if deduplicate {
+                    let hash = store_cas_blob(backup_dir, &buf, zstd_level)?;
+                    cas_files.push(CasFileRef {
+                        index: idx,
+                        rel_path: file_name,
+                        sha256: hash,
+                        size_bytes: buf.len() as u64,
+                    });
+                } else {
+                    zip.start_file(format!("files/{idx}/{file_name}"), options)
+                        .map_err(|e| format!("ZIP write error: {e}"))?;
+                    zip.write_all(&buf).map_err(|e| format!("ZIP write error: {e}"))?;
+                }
+            } else if src.is_dir() {
+                for entry in WalkDir::new(src).into_iter().filter_map(|e| e.ok()) {
+                    if !entry.file_type().is_file() {
+                        continue;
+                    }
+                    let rel = match entry.path().strip_prefix(src) {
+                        Ok(r) => r.to_string_lossy().replace('\\', "/"),
+                        Err(_) => continue,
+                    };
+                    let buf = fs::read(entry.path())
+                        .map_err(|e| format!("Failed reading {}: {e}", entry.path().display()))?;
+                    total_raw_bytes += buf.len() as u64;
+                    file_count += 1;
+
+                    if deduplicate {
+                        let hash = store_cas_blob(backup_dir, &buf, zstd_level)?;
+                        cas_files.push(CasFileRef {
+                            index: idx,
+                            rel_path: rel,
+                            sha256: hash,
+                            size_bytes: buf.len() as u64,
+                        });
+                    } else {
+                        zip.start_file(format!("files/{idx}/{rel}"), options)
+                            .map_err(|e| format!("ZIP write error: {e}"))?;
+                        zip.write_all(&buf).map_err(|e| format!("ZIP write error: {e}"))?;
+                    }
+                }
             }
         }
+
+        let registry_dump = export_registry_entries(&game.resolved_registry);
+        let created_at = Utc::now().to_rfc3339();
+        let manifest_file = SnapshotManifestFile {
+            schema_version: 2,
+            game_id: game.id.clone(),
+            game_name: game.name.clone(),
+            created_at,
+            source: source.to_string(),
+            path_mappings,
+            registry_dump,
+            cas_files,
+        };
+
+        let manifest_json = serde_json::to_string_pretty(&manifest_file)
+            .map_err(|e| format!("Failed to serialize snapshot manifest: {e}"))?;
+        zip.start_file("gamesavecraft-manifest.json", options)
+            .map_err(|e| format!("ZIP manifest error: {e}"))?;
+        zip.write_all(manifest_json.as_bytes())
+            .map_err(|e| format!("ZIP manifest write error: {e}"))?;
+        zip.finish().map_err(|e| format!("ZIP finalize error: {e}"))?;
     }
 
-    let registry_dump = export_registry_entries(&game.resolved_registry);
-    let registry_count = registry_dump.len();
-
-    let created_at = Utc::now().to_rfc3339();
-    let manifest_file = SnapshotManifestFile {
-        schema_version: 1,
-        game_id: game.id.clone(),
-        game_name: game.name.clone(),
-        created_at: created_at.clone(),
-        source: source.to_string(),
-        path_mappings,
-        registry_dump,
+    let raw_zip = zip_buf.into_inner();
+    let final_bytes = if use_encrypt {
+        crypto::encrypt_bytes(&raw_zip, master_password.unwrap_or(""))?
+    } else {
+        raw_zip
     };
 
-    let manifest_json = serde_json::to_string_pretty(&manifest_file)
-        .map_err(|e| format!("Failed to serialize snapshot manifest: {e}"))?;
-    zip.start_file("gamesavecraft-manifest.json", options)
-        .map_err(|e| format!("ZIP manifest error: {e}"))?;
-    zip.write_all(manifest_json.as_bytes())
-        .map_err(|e| format!("ZIP manifest write error: {e}"))?;
-    zip.finish().map_err(|e| format!("ZIP finalize error: {e}"))?;
+    fs::write(&archive_path, &final_bytes)
+        .map_err(|e| format!("Failed writing {}: {e}", archive_path.display()))?;
 
-    let compressed_size_bytes = fs::metadata(&archive_path).map(|m| m.len()).unwrap_or(0);
-    let sha256 = compute_sha256(&archive_path)?;
+    let compressed_size_bytes = final_bytes.len() as u64;
+    let sha256 = sha256_bytes(&final_bytes);
 
     let snapshot = BackupSnapshot {
         id: snapshot_id,
         game_id: game.id.clone(),
         game_name: game.name.clone(),
-        created_at,
+        created_at: Utc::now().to_rfc3339(),
         size_bytes: total_raw_bytes,
         compressed_size_bytes,
         file_count,
-        registry_count,
+        registry_count: game.resolved_registry.len(),
         archive_path: archive_path.to_string_lossy().to_string(),
         sha256,
         note,
         source: source.to_string(),
+        encrypted: use_encrypt,
+        deduplicated: deduplicate,
+        codec: codec.to_string(),
     };
 
-    let mut all = storage::load_snapshots();
-    all.insert(0, snapshot.clone());
+    if custom_output_path.is_none() {
+        let mut all = storage::load_snapshots();
+        all.insert(0, snapshot.clone());
 
-    if max_snapshots > 0 {
-        let mut count_for_game = 0usize;
-        let mut kept = Vec::with_capacity(all.len());
-        for s in all {
-            if s.game_id == game.id {
-                count_for_game += 1;
-                if count_for_game > max_snapshots {
-                    let _ = fs::remove_file(&s.archive_path);
-                    continue;
+        if max_snapshots > 0 {
+            let mut count_for_game = 0usize;
+            let mut kept = Vec::with_capacity(all.len());
+            for s in all {
+                if s.game_id == game.id {
+                    count_for_game += 1;
+                    if count_for_game > max_snapshots {
+                        let _ = fs::remove_file(&s.archive_path);
+                        continue;
+                    }
                 }
+                kept.push(s);
             }
-            kept.push(s);
+            all = kept;
         }
-        all = kept;
+
+        storage::save_snapshots(&all)?;
     }
 
-    storage::save_snapshots(&all)?;
     storage::append_log(
         "backup",
         "success",
         &format!("Backed up {}", game.name),
-        &format!("{file_count} files ({compressed_size_bytes} bytes zipped) [{source}]"),
+        &format!(
+            "{file_count} files ({compressed_size_bytes} bytes) [{source} | {codec}{}{}]",
+            if deduplicate { " | CAS" } else { "" },
+            if use_encrypt { " | AES-256" } else { "" }
+        ),
     );
 
     Ok(snapshot)
@@ -309,20 +494,36 @@ pub fn create_backups(
     note: Option<String>,
     dest_override: Option<String>,
 ) -> Result<Vec<BackupSnapshot>, String> {
+    create_backups_with_password(game_ids, source, note, dest_override, None)
+}
+
+pub fn create_backups_with_password(
+    game_ids: &[String],
+    source: &str,
+    note: Option<String>,
+    dest_override: Option<String>,
+    master_password: Option<&str>,
+) -> Result<Vec<BackupSnapshot>, String> {
     let settings = storage::load_settings();
-    let backup_dir = PathBuf::from(dest_override.unwrap_or(settings.backup_dir));
+    let backup_dir = PathBuf::from(dest_override.unwrap_or(settings.backup_dir.clone()));
     let detected = scanner::scan_games();
+    let pwd = if settings.encryption_enabled { master_password } else { None };
 
     let mut created = Vec::new();
     for id in game_ids {
         if let Some(game) = detected.iter().find(|g| g.id == *id) {
-            match create_snapshot_for_game(
+            match create_snapshot_with_options(
                 game,
                 &backup_dir,
+                &settings.compression_codec,
                 settings.compression_level,
                 settings.max_snapshots_per_game,
                 source,
                 note.clone(),
+                settings.deduplicate_blobs,
+                pwd,
+                settings.guardian_enabled,
+                None,
             ) {
                 Ok(snap) => created.push(snap),
                 Err(err) => {
@@ -339,7 +540,10 @@ pub fn create_backups(
     Ok(created)
 }
 
-pub fn inspect_snapshot_diff(snapshot_id: &str) -> Result<Vec<SnapshotFileDiff>, String> {
+pub fn inspect_snapshot_diff(
+    snapshot_id: &str,
+    master_password: Option<&str>,
+) -> Result<Vec<SnapshotFileDiff>, String> {
     let snapshots = storage::load_snapshots();
     let snap = snapshots
         .iter()
@@ -351,8 +555,9 @@ pub fn inspect_snapshot_diff(snapshot_id: &str) -> Result<Vec<SnapshotFileDiff>,
         return Err(format!("Archive file missing: {}", snap.archive_path));
     }
 
-    let file = File::open(archive_path).map_err(|e| format!("Failed opening archive: {e}"))?;
-    let mut zip = ZipArchive::new(file).map_err(|e| format!("Invalid ZIP archive: {e}"))?;
+    let bytes = open_snapshot_archive_bytes(archive_path, master_password)?;
+    let mut zip = ZipArchive::new(Cursor::new(bytes))
+        .map_err(|e| format!("Invalid ZIP archive: {e}"))?;
 
     let manifest_raw = {
         let mut mf = zip
@@ -371,6 +576,33 @@ pub fn inspect_snapshot_diff(snapshot_id: &str) -> Result<Vec<SnapshotFileDiff>,
         manifest.path_mappings.iter().map(|m| (m.index, m)).collect();
 
     let mut diffs = Vec::new();
+
+    // CAS files
+    for cf in &manifest.cas_files {
+        let Some(mapping) = mapping_by_idx.get(&cf.index) else {
+            continue;
+        };
+        let target_path = if mapping.is_file {
+            PathBuf::from(&mapping.original_path)
+        } else {
+            PathBuf::from(&mapping.original_path).join(cf.rel_path.replace('/', "\\"))
+        };
+        let disk_size = fs::metadata(&target_path).ok().map(|m| m.len());
+        let status = match disk_size {
+            None => "missing_on_disk",
+            Some(ds) if ds == cf.size_bytes => "unchanged",
+            Some(_) => "modified",
+        };
+        diffs.push(SnapshotFileDiff {
+            archive_entry: format!("cas:{}:{}", cf.index, cf.rel_path),
+            target_path: target_path.to_string_lossy().to_string(),
+            archive_size: cf.size_bytes,
+            disk_size,
+            status: status.to_string(),
+        });
+    }
+
+    // Embedded ZIP files
     for i in 0..zip.len() {
         let entry = zip.by_index(i).map_err(|e| format!("ZIP entry error: {e}"))?;
         let name = entry.name().to_string();
@@ -378,25 +610,20 @@ pub fn inspect_snapshot_diff(snapshot_id: &str) -> Result<Vec<SnapshotFileDiff>,
             continue;
         }
         let rest = &name["files/".len()..];
-        let (idx_str, rel_path) = match rest.split_once('/') {
-            Some(pair) => pair,
-            None => continue,
+        let Some((idx_str, rel_path)) = rest.split_once('/') else {
+            continue;
         };
-        let idx: usize = match idx_str.parse() {
-            Ok(v) => v,
-            Err(_) => continue,
+        let Ok(idx) = idx_str.parse::<usize>() else {
+            continue;
         };
-        let mapping = match mapping_by_idx.get(&idx) {
-            Some(m) => m,
-            None => continue,
+        let Some(mapping) = mapping_by_idx.get(&idx) else {
+            continue;
         };
-
         let target_path = if mapping.is_file {
             PathBuf::from(&mapping.original_path)
         } else {
             PathBuf::from(&mapping.original_path).join(rel_path.replace('/', "\\"))
         };
-
         let archive_size = entry.size();
         let disk_size = fs::metadata(&target_path).ok().map(|m| m.len());
         let status = match disk_size {
@@ -404,7 +631,6 @@ pub fn inspect_snapshot_diff(snapshot_id: &str) -> Result<Vec<SnapshotFileDiff>,
             Some(ds) if ds == archive_size => "unchanged",
             Some(_) => "modified",
         };
-
         diffs.push(SnapshotFileDiff {
             archive_entry: name,
             target_path: target_path.to_string_lossy().to_string(),
@@ -422,8 +648,10 @@ pub fn restore_snapshot_selective(
     snapshot_id: &str,
     selected_entries: Vec<String>,
     create_pre_restore: Option<bool>,
+    master_password: Option<&str>,
 ) -> Result<String, String> {
     let settings = storage::load_settings();
+    let backup_dir = PathBuf::from(&settings.backup_dir);
     let snapshots = storage::load_snapshots();
     let snap = snapshots
         .iter()
@@ -447,7 +675,7 @@ pub fn restore_snapshot_selective(
         if let Some(current_game) = detected.iter().find(|g| g.id == snap.game_id) {
             let _ = create_snapshot_for_game(
                 current_game,
-                Path::new(&settings.backup_dir),
+                &backup_dir,
                 settings.compression_level,
                 settings.max_snapshots_per_game,
                 "pre_restore",
@@ -459,8 +687,9 @@ pub fn restore_snapshot_selective(
     let filter: HashSet<String> = selected_entries.into_iter().collect();
     let restore_all = filter.is_empty();
 
-    let file = File::open(archive_path).map_err(|e| format!("Failed to open archive: {e}"))?;
-    let mut zip = ZipArchive::new(file).map_err(|e| format!("Invalid ZIP archive: {e}"))?;
+    let bytes = open_snapshot_archive_bytes(archive_path, master_password)?;
+    let mut zip = ZipArchive::new(Cursor::new(bytes))
+        .map_err(|e| format!("Invalid ZIP archive: {e}"))?;
 
     let manifest_raw = {
         let mut mf = zip
@@ -479,6 +708,31 @@ pub fn restore_snapshot_selective(
         manifest.path_mappings.iter().map(|m| (m.index, m)).collect();
 
     let mut restored_files = 0usize;
+
+    // 1. Restore CAS-referenced files
+    for cf in &manifest.cas_files {
+        let entry_key = format!("cas:{}:{}", cf.index, cf.rel_path);
+        if !restore_all && !filter.contains(&entry_key) {
+            continue;
+        }
+        let Some(mapping) = mapping_by_idx.get(&cf.index) else {
+            continue;
+        };
+        let target_path = if mapping.is_file {
+            PathBuf::from(&mapping.original_path)
+        } else {
+            PathBuf::from(&mapping.original_path).join(cf.rel_path.replace('/', "\\"))
+        };
+        if let Some(parent) = target_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed creating dir: {e}"))?;
+        }
+        let data = read_cas_blob(&backup_dir, &cf.sha256)?;
+        fs::write(&target_path, data)
+            .map_err(|e| format!("Failed writing {}: {e}", target_path.display()))?;
+        restored_files += 1;
+    }
+
+    // 2. Restore embedded ZIP files
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| format!("ZIP entry error: {e}"))?;
         let name = entry.name().to_string();
@@ -489,30 +743,23 @@ pub fn restore_snapshot_selective(
             continue;
         }
         let rest = &name["files/".len()..];
-        let (idx_str, rel_path) = match rest.split_once('/') {
-            Some(pair) => pair,
-            None => continue,
+        let Some((idx_str, rel_path)) = rest.split_once('/') else {
+            continue;
         };
-        let idx: usize = match idx_str.parse() {
-            Ok(v) => v,
-            Err(_) => continue,
+        let Ok(idx) = idx_str.parse::<usize>() else {
+            continue;
         };
-        let mapping = match mapping_by_idx.get(&idx) {
-            Some(m) => m,
-            None => continue,
+        let Some(mapping) = mapping_by_idx.get(&idx) else {
+            continue;
         };
-
         let target_path = if mapping.is_file {
             PathBuf::from(&mapping.original_path)
         } else {
             PathBuf::from(&mapping.original_path).join(rel_path.replace('/', "\\"))
         };
-
         if let Some(parent) = target_path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed creating {}: {e}", parent.display()))?;
+            fs::create_dir_all(parent).map_err(|e| format!("Failed creating dir: {e}"))?;
         }
-
         let mut out = File::create(&target_path)
             .map_err(|e| format!("Failed writing {}: {e}", target_path.display()))?;
         std::io::copy(&mut entry, &mut out)
@@ -538,7 +785,7 @@ pub fn restore_snapshot_selective(
 }
 
 pub fn restore_snapshot(snapshot_id: &str, create_pre_restore: Option<bool>) -> Result<String, String> {
-    restore_snapshot_selective(snapshot_id, Vec::new(), create_pre_restore)
+    restore_snapshot_selective(snapshot_id, Vec::new(), create_pre_restore, None)
 }
 
 pub fn delete_snapshot(snapshot_id: &str) -> Result<(), String> {
@@ -557,6 +804,86 @@ pub fn delete_snapshot(snapshot_id: &str) -> Result<(), String> {
     } else {
         Err("Snapshot not found".to_string())
     }
+}
+
+pub fn export_save_bundle(game_id: &str, dest_path: &str) -> Result<String, String> {
+    let detected = scanner::scan_games();
+    let game = detected
+        .iter()
+        .find(|g| g.id == game_id)
+        .ok_or_else(|| "Game not detected on disk".to_string())?;
+    let settings = storage::load_settings();
+    let out = PathBuf::from(dest_path);
+    create_snapshot_with_options(
+        game,
+        Path::new(&settings.backup_dir),
+        "zstd",
+        6,
+        0,
+        "bundle",
+        Some(format!("Portable bundle for {}", game.name)),
+        false, // self-contained! no CAS refs
+        None,
+        false,
+        Some(&out),
+    )?;
+    Ok(format!("Exported portable bundle to {}", out.display()))
+}
+
+pub fn import_save_bundle(bundle_path: &str, restore_immediately: bool) -> Result<String, String> {
+    let src = Path::new(bundle_path);
+    if !src.exists() {
+        return Err("Bundle file does not exist".to_string());
+    }
+    let bytes = fs::read(src).map_err(|e| format!("Failed reading bundle: {e}"))?;
+    let mut zip = ZipArchive::new(Cursor::new(&bytes))
+        .map_err(|e| format!("Invalid .gscbundle archive: {e}"))?;
+    let manifest_raw = {
+        let mut mf = zip
+            .by_name("gamesavecraft-manifest.json")
+            .map_err(|_| "Bundle missing gamesavecraft-manifest.json".to_string())?;
+        let mut s = String::new();
+        mf.read_to_string(&mut s)
+            .map_err(|e| format!("Failed reading bundle manifest: {e}"))?;
+        s
+    };
+    let manifest: SnapshotManifestFile = serde_json::from_str(&manifest_raw)
+        .map_err(|e| format!("Invalid bundle manifest JSON: {e}"))?;
+
+    let settings = storage::load_settings();
+    let dest_dir = PathBuf::from(&settings.backup_dir).join(storage::sanitize_filename(&manifest.game_name));
+    fs::create_dir_all(&dest_dir).map_err(|e| format!("Failed creating dir: {e}"))?;
+    let snap_id = Uuid::new_v4().to_string();
+    let short_id: String = snap_id.chars().take(8).collect();
+    let dest = dest_dir.join(format!("bundle_{short_id}.gsc.zip"));
+    fs::write(&dest, &bytes).map_err(|e| format!("Failed copying bundle: {e}"))?;
+
+    let snapshot = BackupSnapshot {
+        id: snap_id.clone(),
+        game_id: manifest.game_id,
+        game_name: manifest.game_name.clone(),
+        created_at: Utc::now().to_rfc3339(),
+        size_bytes: bytes.len() as u64,
+        compressed_size_bytes: bytes.len() as u64,
+        file_count: zip.len().saturating_sub(1),
+        registry_count: manifest.registry_dump.len(),
+        archive_path: dest.to_string_lossy().to_string(),
+        sha256: sha256_bytes(&bytes),
+        note: Some("Imported portable .gscbundle".to_string()),
+        source: "bundle".to_string(),
+        encrypted: false,
+        deduplicated: false,
+        codec: "zstd".to_string(),
+    };
+
+    let mut all = storage::load_snapshots();
+    all.insert(0, snapshot);
+    storage::save_snapshots(&all)?;
+
+    if restore_immediately {
+        return restore_snapshot(&snap_id, Some(true));
+    }
+    Ok(format!("Imported portable bundle for {} into Snapshots!", manifest.game_name))
 }
 
 fn read_magic(path: &Path) -> [u8; 6] {
@@ -671,7 +998,6 @@ pub fn inspect_gsba(path: &str) -> Result<GsbaPreview, String> {
     let magic = read_magic(archive_path);
     let mut errors = Vec::new();
 
-    // 1. ZIP signature (PK..)
     if magic.starts_with(b"PK") {
         if let Ok(file) = File::open(archive_path) {
             if let Ok(mut zip) = ZipArchive::new(file) {
@@ -690,7 +1016,6 @@ pub fn inspect_gsba(path: &str) -> Result<GsbaPreview, String> {
         }
     }
 
-    // 2. Native sevenz-rust (fixed: no broken for_each_entries call)
     match sevenz_rust::SevenZReader::open(archive_path, "".into()) {
         Ok(reader) => {
             let mut names = Vec::new();
@@ -706,13 +1031,11 @@ pub fn inspect_gsba(path: &str) -> Result<GsbaPreview, String> {
         Err(e) => errors.push(format!("sevenz-rust: {e}")),
     }
 
-    // 3. Windows built-in bsdtar (libarchive)
     match inspect_with_tar(archive_path) {
         Ok(preview) => return Ok(preview),
         Err(e) => errors.push(format!("tar: {e}")),
     }
 
-    // 4. Optional 7z CLI
     match inspect_with_7z_cli(archive_path) {
         Ok(preview) => return Ok(preview),
         Err(e) => errors.push(format!("7z: {e}")),
@@ -726,7 +1049,6 @@ fn extract_archive_multi_engine(archive_path: &Path, dest: &Path) -> Result<Stri
     let magic = read_magic(archive_path);
     let mut errors = Vec::new();
 
-    // 1. ZIP
     if magic.starts_with(b"PK") {
         if let Ok(file) = File::open(archive_path) {
             if let Ok(mut zip) = ZipArchive::new(file) {
@@ -737,20 +1059,13 @@ fn extract_archive_multi_engine(archive_path: &Path, dest: &Path) -> Result<Stri
         }
     }
 
-    // 2. sevenz-rust
     match sevenz_rust::decompress_file(archive_path, dest) {
         Ok(_) => return Ok("sevenz-rust".to_string()),
         Err(e) => errors.push(format!("sevenz-rust: {e}")),
     }
 
-    // 3. Windows bsdtar (handles solid/BCJ2/PPMd/LZMA2/Deflate-in-7z cleanly)
     match Command::new("tar")
-        .args([
-            "-xf",
-            &archive_path.to_string_lossy(),
-            "-C",
-            &dest.to_string_lossy(),
-        ])
+        .args(["-xf", &archive_path.to_string_lossy(), "-C", &dest.to_string_lossy()])
         .output()
     {
         Ok(out) if out.status.success() => return Ok("bsdtar".to_string()),
@@ -758,7 +1073,6 @@ fn extract_archive_multi_engine(archive_path: &Path, dest: &Path) -> Result<Stri
         Err(e) => errors.push(format!("tar: {e}")),
     }
 
-    // 4. 7z CLI fallback
     for bin in ["7z", "7za", "C:\\Program Files\\7-Zip\\7z.exe"] {
         if let Ok(out) = Command::new(bin)
             .args([
@@ -779,8 +1093,59 @@ fn extract_archive_multi_engine(archive_path: &Path, dest: &Path) -> Result<Stri
     Err(format!("All extraction engines failed ({})", errors.join(" | ")))
 }
 
+fn extract_xml_tag(xml: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = xml.find(&open)? + open.len();
+    let end = xml[start..].find(&close)? + start;
+    let val = xml[start..end].trim();
+    if val.is_empty() { None } else { Some(val.to_string()) }
+}
+
+fn detect_gsm_original_path(extracted_dir: &Path) -> Option<String> {
+    let env = PathEnv::discover();
+    for entry in WalkDir::new(extracted_dir).max_depth(3).into_iter().filter_map(|e| e.ok()) {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let ext = entry.path().extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if ext != "xml" {
+            continue;
+        }
+        let Ok(xml) = fs::read_to_string(entry.path()) else {
+            continue;
+        };
+        let special = extract_xml_tag(&xml, "SpecialPath")
+            .or_else(|| extract_xml_tag(&xml, "specialpath"));
+        let rel = extract_xml_tag(&xml, "Path")
+            .or_else(|| extract_xml_tag(&xml, "path"));
+
+        if let Some(sp) = special {
+            let prefix = match sp.to_uppercase().as_str() {
+                "APPDATA" | "%APPDATA%" => Some(env.app_data.clone()),
+                "LOCALAPPDATA" | "%LOCALAPPDATA%" => Some(env.local_app_data.clone()),
+                "DOCUMENTS" | "MYDOCUMENTS" | "%DOCUMENTS%" => env.documents_dirs.first().cloned(),
+                "USERPROFILE" | "%USERPROFILE%" => Some(env.user_profile.clone()),
+                "SAVEDGAMES" | "SAVED_GAMES" => Some(format!("{}\\Saved Games", env.user_profile)),
+                "PUBLIC" | "%PUBLIC%" => Some(env.public.clone()),
+                "PROGRAMDATA" | "%PROGRAMDATA%" => Some(env.program_data.clone()),
+                _ => None,
+            };
+            if let Some(base) = prefix {
+                let full = match rel {
+                    Some(r) => format!("{base}\\{}", r.trim_start_matches(['\\', '/'])),
+                    None => base,
+                };
+                return Some(full);
+            }
+        }
+    }
+    None
+}
+
 fn convert_dir_to_snapshot(game_name: &str, extracted_dir: &Path, source: &str) -> Result<BackupSnapshot, String> {
     let settings = storage::load_settings();
+    let smart_target = detect_gsm_original_path(extracted_dir);
     let mut file_count = 0usize;
     let mut size_bytes = 0u64;
     for entry in WalkDir::new(extracted_dir).into_iter().filter_map(|e| e.ok()) {
@@ -789,6 +1154,12 @@ fn convert_dir_to_snapshot(game_name: &str, extracted_dir: &Path, source: &str) 
             size_bytes += entry.metadata().map(|m| m.len()).unwrap_or(0);
         }
     }
+
+    let note = if let Some(ref t) = smart_target {
+        format!("Smart .gsba import (detected original path: {t})")
+    } else {
+        format!("Imported from legacy .gsba ({game_name})")
+    };
 
     let game = DetectedGame {
         id: crate::manifest::slugify_id(game_name),
@@ -801,7 +1172,7 @@ fn convert_dir_to_snapshot(game_name: &str, extracted_dir: &Path, source: &str) 
         last_modified: Some(Utc::now().to_rfc3339()),
         resolved_paths: vec![crate::models::ResolvedSavePath {
             path: extracted_dir.to_string_lossy().to_string(),
-            template: extracted_dir.to_string_lossy().to_string(),
+            template: smart_target.unwrap_or_else(|| extracted_dir.to_string_lossy().to_string()),
             size_bytes,
             file_count,
             last_modified: None,
@@ -820,13 +1191,18 @@ fn convert_dir_to_snapshot(game_name: &str, extracted_dir: &Path, source: &str) 
         last_backup_at: None,
     };
 
-    create_snapshot_for_game(
+    create_snapshot_with_options(
         &game,
         Path::new(&settings.backup_dir),
+        &settings.compression_codec,
         settings.compression_level,
-        0, // do not prune imported snapshots
+        0,
         source,
-        Some(format!("Imported from legacy .gsba ({game_name})")),
+        Some(note),
+        settings.deduplicate_blobs,
+        None,
+        false,
+        None,
     )
 }
 
@@ -962,27 +1338,27 @@ mod tests {
     use crate::models::ResolvedSavePath;
 
     #[test]
-    fn snapshot_create_diff_and_selective_restore() {
-        let temp = std::env::temp_dir().join(format!("gsc_test_{}", Uuid::new_v4()));
+    fn snapshot_zstd_cas_diff_and_restore_roundtrip() {
+        let temp = std::env::temp_dir().join(format!("gsc_v3_test_{}", Uuid::new_v4()));
         let save_dir = temp.join("save_src");
         let backup_dir = temp.join("backups");
         fs::create_dir_all(&save_dir).unwrap();
         let save_file = save_dir.join("slot1.sav");
-        fs::write(&save_file, b"original-save-data-123").unwrap();
+        fs::write(&save_file, b"zstd-cas-save-data-payload-12345").unwrap();
 
         let game = DetectedGame {
-            id: "test-roundtrip".to_string(),
-            name: "Test Roundtrip".to_string(),
+            id: "test-v3-roundtrip".to_string(),
+            name: "Test V3 Roundtrip".to_string(),
             is_official: false,
             store: "Custom".to_string(),
             steam_id: None,
-            total_size_bytes: 22,
+            total_size_bytes: 32,
             file_count: 1,
             last_modified: None,
             resolved_paths: vec![ResolvedSavePath {
                 path: save_dir.to_string_lossy().to_string(),
                 template: save_dir.to_string_lossy().to_string(),
-                size_bytes: 22,
+                size_bytes: 32,
                 file_count: 1,
                 last_modified: None,
                 is_junction: false,
@@ -1000,25 +1376,37 @@ mod tests {
             last_backup_at: None,
         };
 
-        let snap = create_snapshot_for_game(&game, &backup_dir, 6, 5, "native", None)
-            .expect("backup should succeed");
+        let snap = create_snapshot_with_options(
+            &game,
+            &backup_dir,
+            "zstd",
+            6,
+            5,
+            "native",
+            None,
+            false,
+            Some("test-pass"),
+            false,
+            None,
+        )
+        .expect("encrypted zstd backup should succeed");
+        assert!(snap.encrypted);
         assert!(Path::new(&snap.archive_path).exists());
 
-        // Mutate and inspect diff
         fs::write(&save_file, b"corrupted").unwrap();
-        let diffs = inspect_snapshot_diff(&snap.id).expect("diff should succeed");
+        let diffs = inspect_snapshot_diff(&snap.id, Some("test-pass")).expect("diff should decrypt");
         assert_eq!(diffs.len(), 1);
         assert_eq!(diffs[0].status, "modified");
 
-        // Selective restore
         let res = restore_snapshot_selective(
             &snap.id,
             vec![diffs[0].archive_entry.clone()],
             Some(false),
+            Some("test-pass"),
         )
-        .expect("selective restore should succeed");
-        assert!(res.contains("Restored Test Roundtrip"));
-        assert_eq!(fs::read(&save_file).unwrap(), b"original-save-data-123");
+        .expect("encrypted selective restore should succeed");
+        assert!(res.contains("Restored Test V3 Roundtrip"));
+        assert_eq!(fs::read(&save_file).unwrap(), b"zstd-cas-save-data-payload-12345");
 
         let _ = delete_snapshot(&snap.id);
         let _ = fs::remove_dir_all(&temp);

@@ -7,6 +7,8 @@ import {
   FolderOpen,
   FolderUp,
   Hash,
+  Lock,
+  PackageOpen,
   ShieldAlert,
   Trash2,
   X,
@@ -81,6 +83,18 @@ export function RestoreView({
       return;
     }
     await runBatchImport(found);
+  };
+
+  const handleImportBundle = async () => {
+    const bundlePath = await api.pickBundleFile();
+    if (!bundlePath) return;
+    try {
+      const msg = await api.importSaveBundle(bundlePath, false);
+      onToast("success", msg);
+      onRefresh();
+    } catch (err) {
+      onToast("error", String(err));
+    }
   };
 
   const handleOpenDiff = async (snap: BackupSnapshot) => {
@@ -172,6 +186,13 @@ export function RestoreView({
               <FolderOpen className="h-4 w-4" />
               Importar Pasta
             </button>
+            <button
+              onClick={handleImportBundle}
+              className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
+            >
+              <PackageOpen className="h-4 w-4" />
+              .gscbundle
+            </button>
           </div>
         </div>
 
@@ -245,6 +266,21 @@ export function RestoreView({
                     <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-indigo-300">
                       {s.source}
                     </span>
+                    {s.codec && (
+                      <span className="rounded bg-slate-700/50 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-300">
+                        {s.codec}
+                      </span>
+                    )}
+                    {s.deduplicated && (
+                      <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                        CAS
+                      </span>
+                    )}
+                    {s.encrypted && (
+                      <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                        <Lock className="h-2.5 w-2.5" /> AES-256
+                      </span>
+                    )}
                     {s.note && <span className="truncate text-xs text-slate-400">“{s.note}”</span>}
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-slate-500">

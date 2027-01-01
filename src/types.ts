@@ -78,6 +78,9 @@ export interface BackupSnapshot {
   sha256: string;
   note?: string | null;
   source: string;
+  encrypted?: boolean;
+  deduplicated?: boolean;
+  codec?: string;
 }
 
 export interface SnapshotFileDiff {
@@ -186,6 +189,11 @@ export interface AppSettings {
   auto_backup_on_exit: boolean;
   git_sync_remote?: string | null;
   rclone_remote?: string | null;
+  compression_codec: "zstd" | "deflate" | "store";
+  deduplicate_blobs: boolean;
+  encryption_enabled: boolean;
+  guardian_enabled: boolean;
+  detect_steamemu: boolean;
 }
 
 export interface TaskLogEntry {
@@ -254,6 +262,35 @@ export interface AppUpdateInfo {
   has_update: boolean;
   release_url: string;
   notes: string;
+}
+
+export interface SaveHealthReport {
+  game_id: string;
+  game_name: string;
+  status: "healthy" | "warning" | "critical";
+  issues: string[];
+  zero_byte_count: number;
+  locked_count: number;
+  size_drop_percent?: number | null;
+}
+
+export interface MigrationCandidate {
+  label: string;
+  path: string;
+  exists: boolean;
+  file_count: number;
+}
+
+export interface CasStats {
+  total_blobs: number;
+  total_bytes_on_disk: number;
+  total_logical_bytes: number;
+  saved_bytes: number;
+}
+
+export interface EncryptionStatus {
+  enabled: boolean;
+  unlocked: boolean;
 }
 
 export type ViewId =

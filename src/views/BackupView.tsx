@@ -1,24 +1,35 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Database,
   FolderOpen,
   Gamepad2,
   Grid,
   Link2,
   List,
+  PackagePlus,
   Play,
   Plus,
   RefreshCw,
   Search,
+  ShieldAlert,
   ShieldCheck,
   Square,
   Trash2,
   UserCheck,
+  X,
 } from "lucide-react";
 import { api } from "../lib/api";
 import { formatBytes, formatRelativeDate, storeBadgeClasses } from "../lib/format";
-import type { DetectedGame, ExitWatcherStatus, GameplayWatcherStatus, SaveProfile } from "../types";
+import type {
+  DetectedGame,
+  ExitWatcherStatus,
+  GameplayWatcherStatus,
+  MigrationCandidate,
+  SaveHealthReport,
+  SaveProfile,
+} from "../types";
 
 interface BackupViewProps {
   games: DetectedGame[];
@@ -33,7 +44,7 @@ interface BackupViewProps {
   onToast: (type: "success" | "error" | "info", text: string) => void;
 }
 
-const STORES = ["All", "Steam", "Epic", "GOG", "Emulator", "Custom"];
+const STORES = ["All", "Steam", "Non-Steam", "Epic", "GOG", "Emulator", "Custom"];
 
 function steamCoverUrl(steamId?: number | null): string | null {
   if (!steamId) return null;
@@ -61,6 +72,11 @@ export function BackupView({
   const [note, setNote] = useState("");
   const [profiles, setProfiles] = useState<SaveProfile[]>([]);
   const [profileName, setProfileName] = useState("");
+  const [health, setHealth] = useState<SaveHealthReport | null>(null);
+  const [migrateOpen, setMigrateOpen] = useState(false);
+  const [migrationTargets, setMigrationTargets] = useState<MigrationCandidate[]>([]);
+  const [migrateSource, setMigrateSource] = useState("");
+  const [migrateTarget, setMigrateTarget] = useState("");
 
   const filtered = useMemo(() => {
     return games.filter((g) => {
@@ -77,10 +93,49 @@ export function BackupView({
   useEffect(() => {
     if (!focused) {
       setProfiles([]);
+      setHealth(null);
       return;
     }
     void api.listProfiles(focused.id).then(setProfiles);
+    void api.checkGameHealth(focused.id).then(setHealth).catch(() => setHealth(null));
   }, [focused?.id]);
+
+  const handleExportBundle = async () => {
+    if (!focused) return;
+    const dest = await api.saveBundleFile(focused.name.replace(/[^a-zA-Z0-9_-]+/g, "_"));
+    if (!dest) return;
+    try {
+      const msg = await api.exportSaveBundle(focused.id, dest);
+      onToast("success", msg);
+    } catch (err) {
+      onToast("error", String(err));
+    }
+  };
+
+  const handleOpenMigrator = async () => {
+    if (!focused) return;
+    try {
+      const targets = await api.listMigrationTargets(focused.id);
+      setMigrationTargets(targets);
+      setMigrateSource(focused.resolved_paths[0]?.path ?? "");
+      setMigrateTarget(targets.find((t) => t.path !== focused.resolved_paths[0]?.path)?.path ?? "");
+      setMigrateOpen(true);
+    } catch (err) {
+      onToast("error", String(err));
+    }
+  };
+
+  const handleRunMigration = async () => {
+    if (!focused || !migrateSource || !migrateTarget) return;
+    try {
+      const msg = await api.migrateSaveFolder(migrateSource, migrateTarget, focused.name);
+      onToast("success", msg);
+      setMigrateOpen(false);
+      onScan();
+    } catch (err) {
+      onToast("error", String(err));
+    }
+  };
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) =>
@@ -386,6 +441,50 @@ export function BackupView({
                   {focused.is_official ? "Regra Oficial" : "Regra Customizada"} · Último backup:{" "}
                   {formatRelativeDate(focused.last_backup_at)}
                 </p>
+                {/* Action pills: Save Guardian + Bundle + Store Migrator */}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {health && (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold ${
+                        health.status === "critical"
+                          ? "bg-red-500/15 text-red-300"
+                          : health.status === "warning"
+                          ? "bg-amber-500/15 text-amber-300"
+                          : "bg-emerald-500/15 text-emerald-300"
+                      }`}
+                    >
+                      {health.status === "healthy" ? (
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                      ) : (
+                        <ShieldAlert className="h-3.5 w-3.5" />
+                      )}
+                      {health.status === "healthy"
+                        ? "Guardian: Íntegro"
+                        : health.status === "warning"
+                        ? "Guardian: Atenção"
+                        : "Guardian: Crítico"}
+                    </span>
+                  )}
+                  <button
+                    onClick={handleExportBundle}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#242c40] bg-[#111520] px-2.5 py-1 text-[11px] font-medium text-indigo-300 hover:bg-[#181e2e]"
+                  >
+                    <PackagePlus className="h-3.5 w-3.5" /> Exportar .gscbundle
+                  </button>
+                  <button
+                    onClick={handleOpenMigrator}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#242c40] bg-[#111520] px-2.5 py-1 text-[11px] font-medium text-sky-300 hover:bg-[#181e2e]"
+                  >
+                    <ArrowLeftRight className="h-3.5 w-3.5" /> Migrar Loja
+                  </button>
+                </div>
+                {health && health.issues.length > 0 && (
+                  <div className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] text-amber-200">
+                    {health.issues.map((issue, idx) => (
+                      <div key={idx}>• {issue}</div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {(focused.backup_warning || focused.restore_warning) && (
@@ -548,6 +647,73 @@ export function BackupView({
           </div>
         </div>
       </div>
+
+      {/* Store Save Migrator Modal */}
+      {migrateOpen && focused && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm"
+          onClick={() => setMigrateOpen(false)}
+        >
+          <div
+            className="w-full max-w-xl rounded-2xl border border-[#2d374e] bg-[#0f131d] p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="text-base font-bold text-white">
+                Migrar Save entre Lojas — {focused.name}
+              </h3>
+              <button
+                onClick={() => setMigrateOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-[#181e2e]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="mb-1 block text-slate-400">Origem (atual)</label>
+                <input
+                  value={migrateSource}
+                  onChange={(e) => setMigrateSource(e.target.value)}
+                  className="font-mono-path w-full rounded-xl border border-[#242c40] bg-[#090b10] px-3 py-2 text-white outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-slate-400">Destino sugerido</label>
+                <select
+                  value={migrateTarget}
+                  onChange={(e) => setMigrateTarget(e.target.value)}
+                  className="font-mono-path w-full rounded-xl border border-[#242c40] bg-[#090b10] px-3 py-2 text-white outline-none"
+                >
+                  {migrationTargets.map((mt) => (
+                    <option key={mt.path} value={mt.path}>
+                      [{mt.label}] {mt.path} {mt.exists ? `(${mt.file_count} files)` : "(novo)"}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Se o destino já tiver arquivos, um backup de segurança é criado automaticamente em `_PreMigration/`.
+              </p>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  onClick={() => setMigrateOpen(false)}
+                  className="rounded-xl border border-[#242c40] px-3.5 py-2 text-slate-300"
+                >
+                  Cancelar
+                </button>
+                <button
+                  onClick={handleRunMigration}
+                  disabled={!migrateSource || !migrateTarget}
+                  className="rounded-xl bg-sky-600 px-4 py-2 font-semibold text-white hover:bg-sky-500 disabled:opacity-40"
+                >
+                  Migrar Save
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
