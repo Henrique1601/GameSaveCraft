@@ -1,4 +1,4 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -75,7 +75,7 @@ export function GameMoverView({
         </div>
         <button
           onClick={onRefresh}
-          className="flex items-center gap-2 rounded-xl border border-[#242c40] bg-[#111520] px-4 py-2 text-sm text-slate-200 hover:bg-[#181e2e]"
+          className="flex items-center gap-2 rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#141417] px-4 py-2 text-sm text-slate-200 hover:bg-[#1a1a1e]"
         >
           <RefreshCw className="h-4 w-4" /> Refresh Drives
         </button>
@@ -106,22 +106,22 @@ export function GameMoverView({
               onClick={() => setTargetDrive(d.mount_point)}
               className={`rounded-2xl border p-4 text-left transition ${
                 isTarget
-                  ? "border-indigo-500 bg-indigo-500/10"
-                  : "border-[#242c40] bg-[#111520] hover:bg-[#181e2e]"
+                  ? "border-white/30 bg-white/[0.05]"
+                  : "border-[rgba(255,255,255,0.08)] bg-[#141417] hover:bg-[#1a1a1e]"
               }`}
             >
               <div className="flex items-center justify-between text-sm font-semibold text-white">
                 <span className="flex items-center gap-2">
-                  <HardDrive className="h-4 w-4 text-indigo-400" />
+                  <HardDrive className="h-4 w-4 text-zinc-300" />
                   {d.mount_point} {d.label && `(${d.label})`}
                 </span>
                 {isTarget && (
-                  <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] text-indigo-300">
+                  <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] text-zinc-200">
                     Target
                   </span>
                 )}
               </div>
-              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[#1e2638]">
+              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[rgba(255,255,255,0.06)]">
                 <div
                   className={`h-full rounded-full ${
                     pct > 88 ? "bg-red-500" : pct > 70 ? "bg-amber-500" : "bg-emerald-500"
@@ -140,7 +140,7 @@ export function GameMoverView({
 
       {/* Moved Games Undo */}
       {movedGames.length > 0 && (
-        <div className="rounded-2xl border border-[#242c40] bg-[#111520] p-5">
+        <div className="rounded-2xl border border-[rgba(255,255,255,0.08)] bg-[#141417] p-5">
           <h3 className="mb-3 text-sm font-semibold text-white">
             Moved Games ({movedGames.length})
           </h3>
@@ -148,7 +148,7 @@ export function GameMoverView({
             {movedGames.map((m) => (
               <div
                 key={m.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#242c40] bg-[#0d1018] px-4 py-3 text-xs"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0e0e10] px-4 py-3 text-xs"
               >
                 <div className="min-w-0 flex-1">
                   <div className="font-semibold text-white">{m.name}</div>
@@ -159,7 +159,7 @@ export function GameMoverView({
                 <button
                   onClick={() => handleUndo(m)}
                   disabled={movingId === m.id}
-                  className="flex items-center gap-1.5 rounded-xl border border-[#242c40] px-3 py-1.5 text-slate-200 hover:bg-[#181e2e] disabled:opacity-40"
+                  className="flex items-center gap-1.5 rounded-xl border border-[rgba(255,255,255,0.08)] px-3 py-1.5 text-slate-200 hover:bg-[#1a1a1e] disabled:opacity-40"
                 >
                   <Undo2 className="h-3.5 w-3.5" /> Undo Move
                 </button>
@@ -170,7 +170,7 @@ export function GameMoverView({
       )}
 
       {/* Installed Games */}
-      <div className="rounded-2xl border border-[#242c40] bg-[#111520] p-5">
+      <div className="rounded-2xl border border-[rgba(255,255,255,0.08)] bg-[#141417] p-5">
         <h3 className="mb-3 text-sm font-semibold text-white">
           Installed Games ({installedGames.length})
         </h3>
@@ -183,7 +183,7 @@ export function GameMoverView({
             {installedGames.map((g) => (
               <div
                 key={g.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#242c40] bg-[#0d1018] px-4 py-3 text-xs"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0e0e10] px-4 py-3 text-xs"
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
@@ -214,7 +214,7 @@ export function GameMoverView({
                   <button
                     onClick={() => handleMove(g)}
                     disabled={g.is_moved || movingId === g.id || !targetDrive}
-                    className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-40"
+                    className="flex items-center gap-1.5 rounded-xl bg-zinc-100 px-3 py-1.5 font-semibold text-zinc-950 transition hover:bg-zinc-200 disabled:opacity-40"
                   >
                     <ArrowRightLeft className="h-3.5 w-3.5" />
                     {movingId === g.id ? "Moving..." : `Move → ${targetDrive || "?"}`}

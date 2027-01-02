@@ -35,6 +35,11 @@ impl InstallIndex {
     }
 
     pub fn discover(steam_libraries: &[String]) -> Self {
+        let custom_roots = crate::storage::load_settings().custom_scan_roots;
+        Self::discover_with_roots(steam_libraries, &custom_roots)
+    }
+
+    pub fn discover_with_roots(steam_libraries: &[String], custom_roots: &[String]) -> Self {
         let mut idx = Self::default();
 
         // 1. Steam apps across ALL library folders
@@ -113,6 +118,62 @@ impl InstallIndex {
                         if p.is_dir() {
                             let nm = entry.file_name().to_string_lossy().to_string();
                             idx.register(Some(&nm), None, p);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. User-configured custom scan roots (folders or whole drives)
+        let skip_dirs = [
+            "windows",
+            "$recycle.bin",
+            "system volume information",
+            "recovery",
+            "perflogs",
+            "msocache",
+            "node_modules",
+            ".git",
+        ];
+        for root_raw in custom_roots {
+            let root = Path::new(root_raw);
+            if !root.exists() {
+                continue;
+            }
+            // Check nested steamapps/common if the user picked a SteamLibrary root
+            let nested_common = root.join("steamapps").join("common");
+            if let Ok(entries) = fs::read_dir(&nested_common) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.is_dir() {
+                        let nm = entry.file_name().to_string_lossy().to_string();
+                        idx.register(Some(&nm), None, p);
+                    }
+                }
+            }
+            // Depth-2 walk across the selected drive or folder
+            if let Ok(level1) = fs::read_dir(root) {
+                for e1 in level1.flatten() {
+                    let p1 = e1.path();
+                    if !p1.is_dir() {
+                        continue;
+                    }
+                    let n1 = e1.file_name().to_string_lossy().to_string();
+                    if skip_dirs.contains(&n1.to_lowercase().as_str()) {
+                        continue;
+                    }
+                    idx.register(Some(&n1), None, p1.clone());
+                    if let Ok(level2) = fs::read_dir(&p1) {
+                        for e2 in level2.flatten() {
+                            let p2 = e2.path();
+                            if !p2.is_dir() {
+                                continue;
+                            }
+                            let n2 = e2.file_name().to_string_lossy().to_string();
+                            if skip_dirs.contains(&n2.to_lowercase().as_str()) {
+                                continue;
+                            }
+                            idx.register(Some(&n2), None, p2);
                         }
                     }
                 }

@@ -9,11 +9,12 @@ use tauri::{AppHandle, Emitter, State};
 use tokio::task::JoinHandle;
 
 use crate::models::{
-    AppSettings, AppUpdateInfo, BackupSnapshot, CasStats, CloudProviderInfo, CloudRelinkCandidate,
-    DetectedGame, DriveInfo, EncryptionStatus, ExitWatcherStatus, GameRule, GameplayWatcherStatus,
-    GsbaBatchResult, GsbaPreview, InstalledGame, LauncherStatus, ManifestStatus,
-    MigrationCandidate, MovedGameRecord, SaveHealthReport, SaveProfile, ScheduledTaskConfig,
-    SnapshotFileDiff, SyncLinkRecord, SyncToolStatus, TaskLogEntry,
+    AppSettings, AppUpdateInfo, BackupSnapshot, BatchLinkRequest, BatchRelinkRequest,
+    BatchSyncResult, CasStats, CloudProviderInfo, CloudRelinkCandidate, DetectedGame, DriveInfo,
+    EncryptionStatus, ExitWatcherStatus, GameRule, GameplayWatcherStatus, GsbaBatchResult,
+    GsbaPreview, InstalledGame, LauncherStatus, ManifestStatus, MigrationCandidate,
+    MovedGameRecord, SaveHealthReport, SaveProfile, ScheduledTaskConfig, SnapshotFileDiff,
+    SyncLinkRecord, SyncToolStatus, TaskLogEntry,
 };
 use crate::{backup, guardian, manifest, migrator, profiles, scanner, scheduler, spreader, storage, synclink};
 
@@ -586,6 +587,67 @@ pub fn relink_from_cloud(
     provider_name: String,
 ) -> Result<SyncLinkRecord, String> {
     synclink::relink_from_cloud(&cloud_folder, &target_original_path, &game_name, &provider_name)
+}
+
+#[tauri::command]
+pub fn link_game_saves_batch(
+    items: Vec<BatchLinkRequest>,
+    cloud_root: String,
+    provider_name: String,
+) -> BatchSyncResult {
+    synclink::link_game_saves_batch(items, &cloud_root, &provider_name)
+}
+
+#[tauri::command]
+pub fn unlink_game_saves_batch(
+    record_ids: Vec<String>,
+    keep_cloud_copy: bool,
+) -> BatchSyncResult {
+    synclink::unlink_game_saves_batch(record_ids, keep_cloud_copy)
+}
+
+#[tauri::command]
+pub fn relink_from_cloud_batch(
+    items: Vec<BatchRelinkRequest>,
+    provider_name: String,
+) -> BatchSyncResult {
+    synclink::relink_from_cloud_batch(items, &provider_name)
+}
+
+#[tauri::command]
+pub fn add_scan_roots(roots: Vec<String>) -> Result<AppSettings, String> {
+    let mut settings = storage::load_settings();
+    for r in roots {
+        let trimmed = r.trim().to_string();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !settings
+            .custom_scan_roots
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&trimmed))
+        {
+            settings.custom_scan_roots.push(trimmed);
+        }
+    }
+    storage::save_settings(&settings)?;
+    storage::append_log(
+        "scan",
+        "info",
+        "Scan roots updated",
+        &format!("{} custom root(s) configured", settings.custom_scan_roots.len()),
+    );
+    Ok(settings)
+}
+
+#[tauri::command]
+pub fn remove_scan_root(root: String) -> Result<AppSettings, String> {
+    let mut settings = storage::load_settings();
+    settings
+        .custom_scan_roots
+        .retain(|r| !r.eq_ignore_ascii_case(root.trim()));
+    storage::save_settings(&settings)?;
+    Ok(settings)
 }
 
 #[tauri::command]

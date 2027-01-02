@@ -14,26 +14,26 @@ interface ToastProps {
 export function ToastContainer({ toasts, onDismiss }: ToastProps) {
   if (toasts.length === 0) return null;
   return (
-    <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2.5">
+    <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2">
       {toasts.map((t) => {
-        const styles =
+        const iconColor =
           t.type === "success"
-            ? "border-emerald-500/40 bg-[#0f1c19] text-emerald-200"
+            ? "text-emerald-400"
             : t.type === "error"
-            ? "border-red-500/40 bg-[#1f1215] text-red-200"
-            : "border-indigo-500/40 bg-[#121626] text-indigo-200";
+            ? "text-red-400"
+            : "text-zinc-300";
         const Icon =
           t.type === "success" ? CheckCircle2 : t.type === "error" ? AlertCircle : Info;
         return (
           <div
             key={t.id}
-            className={`flex max-w-sm items-start gap-2.5 rounded-xl border px-4 py-3 text-sm shadow-2xl backdrop-blur ${styles}`}
+            className="flex max-w-sm items-start gap-2.5 rounded-lg border border-white/[0.12] bg-[#141417]/95 px-3.5 py-2.5 text-[12px] text-zinc-100 shadow-2xl backdrop-blur"
           >
-            <Icon className="mt-0.5 h-4 w-4 shrink-0" />
+            <Icon className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${iconColor}`} />
             <span className="flex-1 leading-snug">{t.text}</span>
             <button
               onClick={() => onDismiss(t.id)}
-              className="rounded p-0.5 opacity-60 transition hover:opacity-100"
+              className="rounded p-0.5 text-zinc-500 transition hover:text-zinc-200"
             >
               <X className="h-3.5 w-3.5" />
             </button>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import { FileCode2, Plus, Save, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import type { GameRule } from "../types";
@@ -89,7 +89,7 @@ export function CustomRulesView({ rules, onRefresh, onToast }: CustomRulesViewPr
       </div>
 
       {/* Editor Card */}
-      <div className="space-y-4 rounded-2xl border border-[#242c40] bg-[#111520] p-5">
+      <div className="space-y-4 rounded-2xl border border-[rgba(255,255,255,0.08)] bg-[#141417] p-5">
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div>
             <label className="mb-1.5 block text-xs font-medium text-slate-400">Game Title</label>
@@ -97,7 +97,7 @@ export function CustomRulesView({ rules, onRefresh, onToast }: CustomRulesViewPr
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. My Indie RPG"
-              className="w-full rounded-xl border border-[#242c40] bg-[#090b10] px-3 py-2 text-sm text-white outline-none focus:border-indigo-500"
+              className="w-full rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0a0a0b] px-3 py-2 text-sm text-white outline-none focus:border-white/30"
             />
           </div>
           <div>
@@ -108,7 +108,7 @@ export function CustomRulesView({ rules, onRefresh, onToast }: CustomRulesViewPr
               value={regKey}
               onChange={(e) => setRegKey(e.target.value)}
               placeholder="HKCU\Software\Studio\Game"
-              className="font-mono-path w-full rounded-xl border border-[#242c40] bg-[#090b10] px-3 py-2 text-xs text-white outline-none focus:border-indigo-500"
+              className="font-mono-path w-full rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0a0a0b] px-3 py-2 text-xs text-white outline-none focus:border-white/30"
             />
           </div>
         </div>
@@ -121,14 +121,14 @@ export function CustomRulesView({ rules, onRefresh, onToast }: CustomRulesViewPr
             value={dirPath}
             onChange={(e) => setDirPath(e.target.value)}
             placeholder="%APPDATA%\MyGame\Saves"
-            className="font-mono-path w-full rounded-xl border border-[#242c40] bg-[#090b10] px-3 py-2 text-xs text-white outline-none focus:border-indigo-500"
+            className="font-mono-path w-full rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0a0a0b] px-3 py-2 text-xs text-white outline-none focus:border-white/30"
           />
           <div className="mt-2 flex flex-wrap gap-1.5">
             {VAR_CHIPS.map((chip) => (
               <button
                 key={chip}
                 onClick={() => setDirPath(`${chip}\\`)}
-                className="font-mono-path rounded-lg border border-[#242c40] bg-[#0d1018] px-2 py-1 text-[11px] text-indigo-300 hover:bg-[#181e2e]"
+                className="font-mono-path rounded-lg border border-[rgba(255,255,255,0.08)] bg-[#0e0e10] px-2 py-1 text-[11px] text-zinc-200 hover:bg-[#1a1a1e]"
               >
                 <Plus className="mr-0.5 inline h-3 w-3" />
                 {chip}
@@ -145,14 +145,14 @@ export function CustomRulesView({ rules, onRefresh, onToast }: CustomRulesViewPr
             value={backupWarning}
             onChange={(e) => setBackupWarning(e.target.value)}
             placeholder="e.g. Close launcher before restoring"
-            className="w-full rounded-xl border border-[#242c40] bg-[#090b10] px-3 py-2 text-sm text-white outline-none focus:border-indigo-500"
+            className="w-full rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0a0a0b] px-3 py-2 text-sm text-white outline-none focus:border-white/30"
           />
         </div>
 
         <div className="flex justify-end">
           <button
             onClick={handleSave}
-            className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+            className="flex items-center gap-2 rounded-xl bg-zinc-100 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-zinc-200"
           >
             <Save className="h-4 w-4" /> Save Rule
           </button>
@@ -160,7 +160,7 @@ export function CustomRulesView({ rules, onRefresh, onToast }: CustomRulesViewPr
       </div>
 
       {/* Existing Custom Rules */}
-      <div className="rounded-2xl border border-[#242c40] bg-[#111520] p-5">
+      <div className="rounded-2xl border border-[rgba(255,255,255,0.08)] bg-[#141417] p-5">
         <h3 className="mb-3 text-sm font-semibold text-white">
           Saved Custom Rules ({rules.length})
         </h3>
@@ -174,7 +174,7 @@ export function CustomRulesView({ rules, onRefresh, onToast }: CustomRulesViewPr
             {rules.map((r) => (
               <div
                 key={r.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#242c40] bg-[#0d1018] px-4 py-3 text-xs"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0e0e10] px-4 py-3 text-xs"
               >
                 <div className="min-w-0 flex-1">
                   <div className="font-semibold text-white">{r.name}</div>
@@ -184,7 +184,7 @@ export function CustomRulesView({ rules, onRefresh, onToast }: CustomRulesViewPr
                 </div>
                 <button
                   onClick={() => handleDelete(r.id)}
-                  className="rounded-lg border border-[#242c40] p-1.5 text-slate-400 hover:border-red-500/40 hover:text-red-300"
+                  className="rounded-lg border border-[rgba(255,255,255,0.08)] p-1.5 text-slate-400 hover:border-red-500/40 hover:text-red-300"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>

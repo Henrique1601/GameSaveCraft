@@ -45,57 +45,64 @@ export function Sidebar({
   onOpenPalette,
 }: SidebarProps) {
   return (
-    <aside className="flex h-full w-64 shrink-0 flex-col border-r border-[#242c40] bg-[#0d1018]">
+    <aside className="flex h-full w-60 shrink-0 flex-col border-r border-white/[0.075] bg-[#0e0e10]">
       {/* Brand */}
-      <div className="flex items-center gap-3 border-b border-[#242c40] px-5 py-4">
+      <div className="flex items-center gap-2.5 px-4 py-4">
         <img
           src="/favicon.svg"
           alt="GameSaveCraft"
-          className="h-9 w-9 rounded-xl shadow-lg shadow-indigo-500/20"
+          className="h-7 w-7 rounded-md ring-1 ring-white/10"
         />
-        <div className="min-w-0">
-          <h1 className="truncate text-base font-semibold tracking-tight text-white">
+        <div className="min-w-0 leading-tight">
+          <div className="truncate text-[13px] font-semibold tracking-tight text-zinc-100">
             GameSaveCraft
-          </h1>
-          <p className="text-[11px] font-medium text-emerald-400">v3.0 · Open-Source</p>
+          </div>
+          <div className="tnum text-[10px] font-medium text-zinc-500">v3.1 · MIT</div>
         </div>
       </div>
 
       {/* Ctrl+K Quick Command */}
-      <div className="px-3 pt-3">
+      <div className="px-3 pb-2">
         <button
           onClick={onOpenPalette}
-          className="flex w-full items-center justify-between rounded-xl border border-[#242c40] bg-[#111520] px-3 py-2 text-xs text-slate-400 transition hover:border-indigo-500/40 hover:text-slate-200"
+          className="flex w-full items-center justify-between rounded-md border border-white/[0.075] bg-[#141417] px-2.5 py-1.5 text-[12px] text-zinc-400 transition hover:border-white/[0.14] hover:text-zinc-200"
         >
           <span className="flex items-center gap-2">
-            <Search className="h-3.5 w-3.5" /> {t.quickCommand}
+            <Search className="h-3.5 w-3.5 text-zinc-500" /> {t.quickCommand}
           </span>
-          <kbd className="rounded bg-[#181e2e] px-1.5 py-0.5 text-[10px] text-slate-400">
-            Ctrl+K
+          <kbd className="rounded border border-white/[0.08] bg-[#0a0a0b] px-1.5 py-0.5 text-[10px] font-medium text-zinc-500">
+            ⌘K
           </kbd>
         </button>
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-3">
+      <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 py-2">
         {NAV_IDS.map(({ id, icon: Icon }) => {
           const isActive = active === id;
           return (
             <button
               key={id}
               onClick={() => onSelect(id)}
-              className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all ${
+              className={`group relative flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[13px] font-medium transition ${
                 isActive
-                  ? "bg-indigo-500/15 text-indigo-300 ring-1 ring-indigo-500/30"
-                  : "text-slate-400 hover:bg-[#181e2e] hover:text-slate-100"
+                  ? "bg-white/[0.07] text-zinc-50"
+                  : "text-zinc-400 hover:bg-white/[0.035] hover:text-zinc-200"
               }`}
             >
-              <span className="flex items-center gap-3">
-                <Icon className={`h-4 w-4 ${isActive ? "text-indigo-400" : "text-slate-500"}`} />
+              {isActive && (
+                <span className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-zinc-100" />
+              )}
+              <span className="flex items-center gap-2.5">
+                <Icon
+                  className={`h-3.5 w-3.5 transition ${
+                    isActive ? "text-zinc-100" : "text-zinc-500 group-hover:text-zinc-300"
+                  }`}
+                />
                 {t.nav[id]}
               </span>
               {id === "backup" && detectedCount > 0 && (
-                <span className="rounded-md bg-[#181e2e] px-1.5 py-0.5 text-[11px] font-semibold text-slate-300">
+                <span className="tnum text-[11px] font-medium text-zinc-500">
                   {detectedCount}
                 </span>
               )}
@@ -105,39 +112,28 @@ export function Sidebar({
       </nav>
 
       {/* Live Status Footer */}
-      <div className="space-y-2 border-t border-[#242c40] p-3.5">
+      <div className="space-y-1.5 border-t border-white/[0.075] p-3">
         {exitWatcher.active && (
-          <div className="flex items-center gap-2 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3 py-2 text-[11px] text-indigo-200">
-            <span className="h-2 w-2 rounded-full bg-indigo-400" />
-            <span className="truncate font-medium">
+          <div className="flex items-center gap-2 rounded-md border border-white/[0.075] bg-[#141417] px-2.5 py-1.5 text-[11px] text-zinc-300">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            <span className="tnum truncate">
               Exit Watcher ({exitWatcher.watched_games_count})
             </span>
           </div>
         )}
         {watcher.active && (
-          <div className="flex items-center gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
-            <span className="relative flex h-2.5 w-2.5 shrink-0">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
+          <div className="flex items-center gap-2 rounded-md border border-emerald-500/20 bg-emerald-500/[0.07] px-2.5 py-1.5 text-[11px] text-emerald-300">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+            <span className="tnum truncate">
+              Live · {watcher.game_ids.length} jogo(s) / {watcher.interval_minutes}m
             </span>
-            <div className="min-w-0">
-              <div className="truncate font-semibold">Gameplay Backup Live</div>
-              <div className="truncate text-[10px] text-emerald-200/80">
-                {watcher.game_ids.length} game(s) · {watcher.interval_minutes}m
-              </div>
-            </div>
           </div>
         )}
-        <div className="rounded-xl border border-[#242c40] bg-[#111520] px-3 py-2.5 text-xs">
-          <div className="flex items-center justify-between text-slate-400">
-            <span>{t.manifestDb}</span>
-            <span className="font-mono-path font-semibold text-indigo-300">
-              {manifest ? manifest.total_games.toLocaleString() : "—"}
-            </span>
-          </div>
-          <p className="mt-1 truncate text-[11px] text-slate-500">
-            {manifest?.source ?? "Loading..."}
-          </p>
+        <div className="flex items-center justify-between px-1 pt-0.5 text-[11px] text-zinc-500">
+          <span className="truncate">{t.manifestDb}</span>
+          <span className="tnum font-mono-path font-medium text-zinc-300">
+            {manifest ? manifest.total_games.toLocaleString() : "—"}
+          </span>
         </div>
       </div>
     </aside>

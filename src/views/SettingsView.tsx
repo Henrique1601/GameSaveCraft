@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import { DownloadCloud, FolderOpen, Lock, RefreshCw, Save, Trash2, Unlock } from "lucide-react";
 import { api } from "../lib/api";
 import { formatBytes, formatDateTime } from "../lib/format";
@@ -86,14 +86,14 @@ export function SettingsView({
         </div>
         <button
           onClick={() => onSaveSettings(draft)}
-          className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+          className="flex items-center gap-2 rounded-xl bg-zinc-100 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-zinc-200"
         >
           <Save className="h-4 w-4" /> Salvar
         </button>
       </div>
 
       {/* General & Storage */}
-      <div className="space-y-4 rounded-2xl border border-[#242c40] bg-[#111520] p-5">
+      <div className="space-y-4 rounded-2xl border border-[rgba(255,255,255,0.08)] bg-[#141417] p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-sm font-semibold text-white">Preferências & Armazenamento</h3>
           <div className="flex items-center gap-2">
@@ -103,7 +103,7 @@ export function SettingsView({
               onChange={(e) =>
                 setDraft({ ...draft, language: e.target.value as AppLanguage })
               }
-              className="rounded-lg border border-[#242c40] bg-[#090b10] px-2.5 py-1 text-xs text-white outline-none"
+              className="rounded-lg border border-[rgba(255,255,255,0.08)] bg-[#0a0a0b] px-2.5 py-1 text-xs text-white outline-none"
             >
               <option value="pt-BR">Português (BR)</option>
               <option value="en">English</option>
@@ -118,11 +118,11 @@ export function SettingsView({
             <input
               value={draft.backup_dir}
               onChange={(e) => setDraft({ ...draft, backup_dir: e.target.value })}
-              className="font-mono-path flex-1 rounded-xl border border-[#242c40] bg-[#090b10] px-3 py-2 text-xs text-white outline-none focus:border-indigo-500"
+              className="font-mono-path flex-1 rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0a0a0b] px-3 py-2 text-xs text-white outline-none focus:border-white/30"
             />
             <button
               onClick={handlePickBackupDir}
-              className="flex items-center gap-1.5 rounded-xl border border-[#242c40] bg-[#0d1018] px-3.5 py-2 text-xs text-slate-200 hover:bg-[#181e2e]"
+              className="flex items-center gap-1.5 rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0e0e10] px-3.5 py-2 text-xs text-slate-200 hover:bg-[#1a1a1e]"
             >
               <FolderOpen className="h-3.5 w-3.5" /> Procurar
             </button>
@@ -140,7 +140,7 @@ export function SettingsView({
                   compression_codec: e.target.value as "zstd" | "deflate" | "store",
                 })
               }
-              className="w-full rounded-xl border border-[#242c40] bg-[#090b10] px-3 py-2 text-xs text-white outline-none"
+              className="w-full rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0a0a0b] px-3 py-2 text-xs text-white outline-none"
             >
               <option value="zstd">Zstd (Recomendado — rápido & menor)</option>
               <option value="deflate">Deflate (ZIP clássico)</option>
@@ -150,7 +150,7 @@ export function SettingsView({
           <div>
             <label className="mb-1.5 flex justify-between text-xs text-slate-400">
               <span>Nível de Compressão</span>
-              <span className="font-semibold text-indigo-300">{draft.compression_level}</span>
+              <span className="font-semibold text-zinc-200">{draft.compression_level}</span>
             </label>
             <input
               type="range"
@@ -160,7 +160,7 @@ export function SettingsView({
               onChange={(e) =>
                 setDraft({ ...draft, compression_level: Number(e.target.value) })
               }
-              className="w-full accent-indigo-500"
+              className="w-full accent-zinc-100"
             />
           </div>
           <div>
@@ -175,7 +175,7 @@ export function SettingsView({
               onChange={(e) =>
                 setDraft({ ...draft, max_snapshots_per_game: Number(e.target.value) })
               }
-              className="w-full rounded-xl border border-[#242c40] bg-[#090b10] px-3 py-2 text-sm text-white outline-none"
+              className="w-full rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0a0a0b] px-3 py-2 text-sm text-white outline-none"
             />
           </div>
         </div>
@@ -186,7 +186,7 @@ export function SettingsView({
               type="checkbox"
               checked={draft.deduplicate_blobs}
               onChange={(e) => setDraft({ ...draft, deduplicate_blobs: e.target.checked })}
-              className="accent-indigo-500"
+              className="accent-zinc-100"
             />
             Deduplicação CAS (`_cas/*.zst`)
           </label>
@@ -195,7 +195,7 @@ export function SettingsView({
               type="checkbox"
               checked={draft.guardian_enabled}
               onChange={(e) => setDraft({ ...draft, guardian_enabled: e.target.checked })}
-              className="accent-indigo-500"
+              className="accent-zinc-100"
             />
             Save Guardian (anti-corrupção)
           </label>
@@ -204,7 +204,7 @@ export function SettingsView({
               type="checkbox"
               checked={draft.detect_steamemu}
               onChange={(e) => setDraft({ ...draft, detect_steamemu: e.target.checked })}
-              className="accent-indigo-500"
+              className="accent-zinc-100"
             />
             Detectar Non-Steam / SteamEmu (RUNE/Goldberg/GSE)
           </label>
@@ -213,7 +213,7 @@ export function SettingsView({
               type="checkbox"
               checked={draft.encryption_enabled}
               onChange={(e) => setDraft({ ...draft, encryption_enabled: e.target.checked })}
-              className="accent-indigo-500"
+              className="accent-zinc-100"
             />
             Criptografia AES-256-GCM
           </label>
@@ -224,7 +224,7 @@ export function SettingsView({
               onChange={(e) =>
                 setDraft({ ...draft, pre_restore_backup: e.target.checked })
               }
-              className="accent-indigo-500"
+              className="accent-zinc-100"
             />
             Safety snapshot antes de restaurar
           </label>
@@ -235,7 +235,7 @@ export function SettingsView({
               onChange={(e) =>
                 setDraft({ ...draft, minimize_to_tray: e.target.checked })
               }
-              className="accent-indigo-500"
+              className="accent-zinc-100"
             />
             Minimizar para bandeja do Windows
           </label>
@@ -246,7 +246,7 @@ export function SettingsView({
               onChange={(e) =>
                 setDraft({ ...draft, auto_backup_on_exit: e.target.checked })
               }
-              className="accent-indigo-500"
+              className="accent-zinc-100"
             />
             Auto-backup ao fechar o jogo
           </label>
@@ -257,7 +257,7 @@ export function SettingsView({
               onChange={(e) =>
                 setDraft({ ...draft, portable_mode: e.target.checked })
               }
-              className="accent-indigo-500"
+              className="accent-zinc-100"
             />
             Modo Portátil (`portable.flag`)
           </label>
@@ -266,7 +266,7 @@ export function SettingsView({
 
       {/* CAS Stats & AES-256-GCM Vault */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <div className="rounded-2xl border border-[#242c40] bg-[#111520] p-5 text-xs">
+        <div className="rounded-2xl border border-[rgba(255,255,255,0.08)] bg-[#141417] p-5 text-xs">
           <h3 className="text-sm font-semibold text-white">Economia CAS + Zstd</h3>
           {casStats ? (
             <div className="mt-2 space-y-1 text-slate-400">
@@ -279,7 +279,7 @@ export function SettingsView({
           )}
         </div>
 
-        <div className="rounded-2xl border border-amber-500/30 bg-[#111520] p-5 text-xs">
+        <div className="rounded-2xl border border-amber-500/30 bg-[#141417] p-5 text-xs">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-white">Cofre Zero-Knowledge (AES-256-GCM)</h3>
             <span className={encStatus.unlocked ? "text-emerald-400" : "text-amber-400"}>
@@ -301,7 +301,7 @@ export function SettingsView({
                   value={masterPwd}
                   onChange={(e) => setMasterPwd(e.target.value)}
                   placeholder="Senha mestra da sessão..."
-                  className="flex-1 rounded-xl border border-[#242c40] bg-[#090b10] px-3 py-2 text-white outline-none"
+                  className="flex-1 rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0a0a0b] px-3 py-2 text-white outline-none"
                 />
                 <button
                   onClick={handleUnlock}
@@ -317,7 +317,7 @@ export function SettingsView({
       </div>
 
       {/* Updates */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#242c40] bg-[#111520] p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[rgba(255,255,255,0.08)] bg-[#141417] p-5">
         <div>
           <h3 className="text-sm font-semibold text-white">Atualizações (GitHub Releases)</h3>
           <p className="mt-0.5 text-xs text-slate-400">
@@ -331,7 +331,7 @@ export function SettingsView({
         <button
           onClick={handleCheckUpdate}
           disabled={checkingUpdate}
-          className="flex items-center gap-2 rounded-xl border border-[#242c40] bg-[#0d1018] px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-[#181e2e]"
+          className="flex items-center gap-2 rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0e0e10] px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-[#1a1a1e]"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`} />
           Verificar Atualizações
@@ -339,7 +339,7 @@ export function SettingsView({
       </div>
 
       {/* Manifest DB */}
-      <div className="rounded-2xl border border-[#242c40] bg-[#111520] p-5">
+      <div className="rounded-2xl border border-[rgba(255,255,255,0.08)] bg-[#141417] p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-white">
@@ -363,19 +363,19 @@ export function SettingsView({
         <input
           value={draft.manifest_url}
           onChange={(e) => setDraft({ ...draft, manifest_url: e.target.value })}
-          className="font-mono-path mt-3 w-full rounded-xl border border-[#242c40] bg-[#090b10] px-3 py-2 text-[11px] text-slate-300 outline-none focus:border-indigo-500"
+          className="font-mono-path mt-3 w-full rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0a0a0b] px-3 py-2 text-[11px] text-slate-300 outline-none focus:border-white/30"
         />
       </div>
 
       {/* Task Logs */}
-      <div className="rounded-2xl border border-[#242c40] bg-[#111520] p-5">
+      <div className="rounded-2xl border border-[rgba(255,255,255,0.08)] bg-[#141417] p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-sm font-semibold text-white">Logs ({filteredLogs.length})</h3>
           <div className="flex items-center gap-2">
             <select
               value={logFilter}
               onChange={(e) => setLogFilter(e.target.value)}
-              className="rounded-lg border border-[#242c40] bg-[#090b10] px-2.5 py-1 text-xs text-white outline-none"
+              className="rounded-lg border border-[rgba(255,255,255,0.08)] bg-[#0a0a0b] px-2.5 py-1 text-xs text-white outline-none"
             >
               <option value="all">Todos</option>
               <option value="success">Sucesso</option>
@@ -386,7 +386,7 @@ export function SettingsView({
             </select>
             <button
               onClick={onClearLogs}
-              className="flex items-center gap-1 rounded-lg border border-[#242c40] px-2.5 py-1 text-xs text-slate-400 hover:text-red-300"
+              className="flex items-center gap-1 rounded-lg border border-[rgba(255,255,255,0.08)] px-2.5 py-1 text-xs text-slate-400 hover:text-red-300"
             >
               <Trash2 className="h-3 w-3" /> Limpar
             </button>
@@ -399,7 +399,7 @@ export function SettingsView({
             filteredLogs.map((l) => (
               <div
                 key={l.id}
-                className="flex items-start justify-between gap-3 rounded-lg border border-[#1e2638] bg-[#0d1018] px-3 py-2 text-xs"
+                className="flex items-start justify-between gap-3 rounded-lg border border-[rgba(255,255,255,0.06)] bg-[#0e0e10] px-3 py-2 text-xs"
               >
                 <div className="min-w-0">
                   <span
@@ -410,7 +410,7 @@ export function SettingsView({
                         ? "text-amber-400"
                         : l.level === "success"
                         ? "text-emerald-400"
-                        : "text-indigo-400"
+                        : "text-zinc-300"
                     }`}
                   >
                     [{l.category}]

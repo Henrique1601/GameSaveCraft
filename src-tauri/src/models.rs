@@ -253,6 +253,8 @@ pub struct AppSettings {
     pub guardian_enabled: bool,
     #[serde(default = "default_true")]
     pub detect_steamemu: bool,
+    #[serde(default)]
+    pub custom_scan_roots: Vec<String>,
 }
 
 impl Default for AppSettings {
@@ -281,6 +283,7 @@ impl Default for AppSettings {
             encryption_enabled: false,
             guardian_enabled: true,
             detect_steamemu: true,
+            custom_scan_roots: Vec::new(),
         }
     }
 }
@@ -393,4 +396,33 @@ pub struct CasStats {
 pub struct EncryptionStatus {
     pub enabled: bool,
     pub unlocked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchLinkRequest {
+    pub game_id: String,
+    pub game_name: String,
+    pub original_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchRelinkRequest {
+    pub cloud_folder: String,
+    pub target_original_path: String,
+    pub game_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchSyncItemResult {
+    pub name: String,
+    pub success: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchSyncResult {
+    pub total: usize,
+    pub succeeded: usize,
+    pub failed: usize,
+    pub items: Vec<BatchSyncItemResult>,
 }

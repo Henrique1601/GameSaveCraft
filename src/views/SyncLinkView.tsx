@@ -1,8 +1,19 @@
-import { useEffect, useState } from "react";
-import { Cloud, FolderOpen, GitBranch, Link2, RefreshCw, Unlink } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  CheckCircle2,
+  Cloud,
+  FolderOpen,
+  GitBranch,
+  Link2,
+  RefreshCw,
+  Search,
+  Unlink,
+  XCircle,
+} from "lucide-react";
 import { api } from "../lib/api";
 import { formatBytes } from "../lib/format";
 import type {
+  BatchSyncResult,
   CloudProviderInfo,
   CloudRelinkCandidate,
   DetectedGame,
@@ -30,10 +41,18 @@ export function SyncLinkView({
   const detectedDefault = providers.find((p) => p.detected);
   const [selectedCloudPath, setSelectedCloudPath] = useState(detectedDefault?.path ?? "");
   const [selectedProviderName, setSelectedProviderName] = useState(
-    detectedDefault?.name ?? "Custom Folder"
+    detectedDefault?.name ?? "Pasta Customizada"
   );
+  const [search, setSearch] = useState("");
+  const [selectedGameIds, setSelectedGameIds] = useState<string[]>([]);
+  const [selectedLinkIds, setSelectedLinkIds] = useState<string[]>([]);
+  const [selectedRelinkPaths, setSelectedRelinkPaths] = useState<string[]>([]);
   const [relinkCandidates, setRelinkCandidates] = useState<CloudRelinkCandidate[]>([]);
-  const [tools, setTools] = useState<SyncToolStatus>({ git_available: false, rclone_available: false });
+  const [batchResult, setBatchResult] = useState<BatchSyncResult | null>(null);
+  const [tools, setTools] = useState<SyncToolStatus>({
+    git_available: false,
+    rclone_available: false,
+  });
   const [gitRemote, setGitRemote] = useState("");
   const [rcloneRemote, setRcloneRemote] = useState("");
 
@@ -41,78 +60,117 @@ export function SyncLinkView({
     void api.checkSyncTools().then(setTools);
   }, []);
 
+  const unlinkableGames = useMemo(() => {
+    return games.filter(
+      (g) =>
+        !g.is_linked &&
+        g.resolved_paths.length > 0 &&
+        (!search.trim() || g.name.toLowerCase().includes(search.toLowerCase()))
+    );
+  }, [games, search]);
+
   const handleChooseCustomCloud = async () => {
-    const dir = await api.pickFolder("Select Cloud Sync Folder");
+    const dir = await api.pickFolder("Selecione a pasta da nuvem");
     if (dir) {
       setSelectedCloudPath(dir);
-      setSelectedProviderName("Custom Folder");
+      setSelectedProviderName("Pasta Customizada");
     }
   };
 
-  const handleLink = async (game: DetectedGame) => {
+  const handleLinkSingle = async (game: DetectedGame) => {
     const dirPath = game.resolved_paths[0]?.path;
     if (!dirPath || !selectedCloudPath) {
-      onToast("error", "Selecione uma pasta na nuvem primeiro.");
+      onToast("error", "Selecione um destino na nuvem primeiro.");
       return;
     }
     try {
-      await api.linkGameSave(game.id, game.name, dirPath, selectedCloudPath, selectedProviderName);
-      onToast("success", `${game.name} linkado em ${selectedProviderName}!`);
+      await api.linkGameSave(
+        game.id,
+        game.name,
+        dirPath,
+        selectedCloudPath,
+        selectedProviderName
+      );
+      onToast("success", `${game.name} linkado em ${selectedProviderName}.`);
       onRefresh();
     } catch (err) {
       onToast("error", String(err));
     }
   };
 
-  const handleUnlink = async (id: string, name: string) => {
-    try {
-      await api.unlinkGameSave(id, true);
-      onToast("info", `${name} deslinkado (cópia na nuvem mantida).`);
-      onRefresh();
-    } catch (err) {
-      onToast("error", String(err));
+  const handleLinkBatch = async () => {
+    if (!selectedCloudPath) {
+      onToast("error", "Selecione um destino na nuvem primeiro.");
+      return;
     }
+    const items = unlinkableGames
+      .filter((g) => selectedGameIds.includes(g.id) && g.resolved_paths[0]?.path)
+      .map((g) => ({
+        game_id: g.id,
+        game_name: g.name,
+        original_path: g.resolved_paths[0].path,
+      }));
+    if (items.length === 0) return;
+    const res = await api.linkGameSavesBatch(
+      items,
+      selectedCloudPath,
+      selectedProviderName
+    );
+    setBatchResult(res);
+    setSelectedGameIds([]);
+    onToast(
+      res.failed === 0 ? "success" : "info",
+      `Lote linkado: ${res.succeeded}/${res.total} sucesso(s).`
+    );
+    onRefresh();
+  };
+
+  const handleUnlinkBatch = async () => {
+    if (selectedLinkIds.length === 0) return;
+    const res = await api.unlinkGameSavesBatch(selectedLinkIds, true);
+    setBatchResult(res);
+    setSelectedLinkIds([]);
+    onToast("info", `Deslinkados: ${res.succeeded}/${res.total}.`);
+    onRefresh();
   };
 
   const handleScanRelink = async () => {
-    if (!selectedCloudPath) {
-      onToast("error", "Selecione um provedor de nuvem primeiro.");
-      return;
-    }
-    try {
-      const found = await api.scanCloudRelinkable(selectedCloudPath);
-      setRelinkCandidates(found);
-      onToast("info", `${found.length} pasta(s) encontrada(s) na nuvem.`);
-    } catch (err) {
-      onToast("error", String(err));
-    }
+    if (!selectedCloudPath) return;
+    const found = await api.scanCloudRelinkable(selectedCloudPath);
+    setRelinkCandidates(found);
+    setSelectedRelinkPaths([]);
+    onToast("info", `${found.length} pasta(s) encontrada(s) na nuvem.`);
   };
 
-  const handleRelinkOne = async (c: CloudRelinkCandidate) => {
-    if (!c.suggested_target_path) {
-      onToast("error", "Sem caminho local sugerido para este jogo.");
-      return;
-    }
-    try {
-      await api.relinkFromCloud(
-        c.cloud_path,
-        c.suggested_target_path,
-        c.game_name,
-        selectedProviderName
-      );
-      onToast("success", `${c.game_name} relinkado neste PC!`);
-      onRefresh();
-      void handleScanRelink();
-    } catch (err) {
-      onToast("error", String(err));
-    }
+  const handleRelinkBatch = async () => {
+    const items = relinkCandidates
+      .filter(
+        (c) =>
+          selectedRelinkPaths.includes(c.cloud_path) &&
+          !c.already_linked &&
+          c.suggested_target_path
+      )
+      .map((c) => ({
+        cloud_folder: c.cloud_path,
+        target_original_path: c.suggested_target_path!,
+        game_name: c.game_name,
+      }));
+    if (items.length === 0) return;
+    const res = await api.relinkFromCloudBatch(items, selectedProviderName);
+    setBatchResult(res);
+    setSelectedRelinkPaths([]);
+    onToast(
+      res.failed === 0 ? "success" : "info",
+      `Relinkados: ${res.succeeded}/${res.total}.`
+    );
+    onRefresh();
+    void handleScanRelink();
   };
 
   const handleGitSync = async () => {
     if (!gitRemote.trim()) return;
     try {
-      const msg = await api.syncWithGit(gitRemote.trim());
-      onToast("success", msg);
+      onToast("success", await api.syncWithGit(gitRemote.trim()));
     } catch (err) {
       onToast("error", String(err));
     }
@@ -121,26 +179,25 @@ export function SyncLinkView({
   const handleRcloneSync = async () => {
     if (!rcloneRemote.trim()) return;
     try {
-      const msg = await api.syncWithRclone(rcloneRemote.trim());
-      onToast("success", msg);
+      onToast("success", await api.syncWithRclone(rcloneRemote.trim()));
     } catch (err) {
       onToast("error", String(err));
     }
   };
 
-  const unlinkableGames = games.filter((g) => !g.is_linked && g.resolved_paths.length > 0);
-
   return (
-    <div className="space-y-6 p-7">
-      <div>
-        <h2 className="text-2xl font-bold text-white">Nuvem & Sync Link</h2>
-        <p className="mt-1 text-sm text-slate-400">
-          OneDrive, Google Drive, Dropbox, Wizard de Relink para PC novo e Sync via Git/Rclone.
+    <div className="mx-auto max-w-6xl space-y-6 px-8 py-7">
+      <div className="border-b border-white/[0.075] pb-5">
+        <h2 className="text-[20px] font-semibold tracking-tight text-zinc-50">
+          Nuvem & Sync Link
+        </h2>
+        <p className="mt-0.5 text-[13px] text-zinc-500">
+          Link, deslink e relink em lote via NTFS Junctions sem UAC.
         </p>
       </div>
 
       {/* Providers */}
-      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-4">
+      <div className="grid grid-cols-1 gap-2.5 md:grid-cols-4">
         {providers.map((p) => {
           const isSelected = p.path && p.path === selectedCloudPath;
           return (
@@ -153,26 +210,26 @@ export function SyncLinkView({
                 }
               }}
               disabled={!p.detected}
-              className={`rounded-2xl border p-4 text-left transition ${
+              className={`rounded-lg border p-3.5 text-left transition ${
                 isSelected
-                  ? "border-indigo-500 bg-indigo-500/10"
+                  ? "border-white/30 bg-white/[0.07]"
                   : p.detected
-                  ? "border-[#242c40] bg-[#111520] hover:bg-[#181e2e]"
-                  : "cursor-not-allowed border-[#1e2638] bg-[#0d1018] opacity-50"
+                  ? "border-white/[0.075] bg-[#141417] hover:border-white/20"
+                  : "cursor-not-allowed border-white/[0.05] bg-[#0e0e10] opacity-45"
               }`}
             >
               <div className="flex items-center justify-between">
-                <Cloud className="h-4 w-4 text-sky-400" />
+                <Cloud className="h-3.5 w-3.5 text-zinc-300" />
                 <span
-                  className={`text-[10px] font-semibold uppercase ${
-                    p.detected ? "text-emerald-400" : "text-slate-500"
+                  className={`text-[10px] font-medium uppercase ${
+                    p.detected ? "text-emerald-400" : "text-zinc-600"
                   }`}
                 >
-                  {p.detected ? "Detectado" : "Ausente"}
+                  {p.detected ? "Ativo" : "Ausente"}
                 </span>
               </div>
-              <div className="mt-2 text-sm font-semibold text-white">{p.name}</div>
-              <div className="font-mono-path mt-1 truncate text-[10px] text-slate-400">
+              <div className="mt-2 text-[13px] font-medium text-zinc-100">{p.name}</div>
+              <div className="font-mono-path mt-0.5 truncate text-[10px] text-zinc-500">
                 {p.path ?? "—"}
               </div>
             </button>
@@ -181,177 +238,306 @@ export function SyncLinkView({
 
         <button
           onClick={handleChooseCustomCloud}
-          className="rounded-2xl border border-dashed border-[#334155] bg-[#111520] p-4 text-left transition hover:border-indigo-400 hover:bg-[#181e2e]"
+          className="rounded-lg border border-dashed border-white/[0.15] bg-[#141417] p-3.5 text-left transition hover:border-white/30"
         >
-          <FolderOpen className="h-4 w-4 text-indigo-400" />
-          <div className="mt-2 text-sm font-semibold text-white">Pasta Customizada</div>
-          <div className="font-mono-path mt-1 truncate text-[10px] text-slate-400">
-            {selectedProviderName === "Custom Folder" && selectedCloudPath
+          <FolderOpen className="h-3.5 w-3.5 text-zinc-300" />
+          <div className="mt-2 text-[13px] font-medium text-zinc-100">Pasta Customizada</div>
+          <div className="font-mono-path mt-0.5 truncate text-[10px] text-zinc-500">
+            {selectedProviderName === "Pasta Customizada" && selectedCloudPath
               ? selectedCloudPath
-              : "Escolher pasta..."}
+              : "Escolher pasta / NAS..."}
           </div>
         </button>
       </div>
 
-      {/* Relink Wizard (New PC) */}
-      <div className="rounded-2xl border border-sky-500/30 bg-[#111520] p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Batch Result Banner */}
+      {batchResult && (
+        <div className="rounded-lg border border-white/[0.1] bg-[#141417] p-3.5 text-[12px]">
+          <div className="mb-2 flex items-center justify-between font-medium">
+            <span className="text-zinc-200">Resultado da operação em lote</span>
+            <span className="tnum text-zinc-400">
+              {batchResult.succeeded} OK · {batchResult.failed} falha(s) / {batchResult.total}
+            </span>
+          </div>
+          <div className="max-h-36 space-y-1 overflow-y-auto">
+            {batchResult.items.map((item, i) => (
+              <div key={i} className="flex items-center gap-2 text-[11px]">
+                {item.success ? (
+                  <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
+                ) : (
+                  <XCircle className="h-3 w-3 shrink-0 text-red-400" />
+                )}
+                <span className="font-medium text-zinc-200">{item.name}</span>
+                <span className="truncate text-zinc-500">{item.message}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Available Saves (Selectable Batch Link) */}
+      <div className="overflow-hidden rounded-lg border border-white/[0.075] bg-[#141417]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.075] px-4 py-3">
+          <div className="flex items-center gap-3">
+            <h3 className="text-[13px] font-semibold text-zinc-100">
+              Disponíveis para Link ({unlinkableGames.length})
+            </h3>
+            <button
+              onClick={() =>
+                setSelectedGameIds(
+                  selectedGameIds.length === unlinkableGames.length
+                    ? []
+                    : unlinkableGames.map((g) => g.id)
+                )
+              }
+              className="text-[11px] font-medium text-zinc-400 hover:text-zinc-100"
+            >
+              {selectedGameIds.length === unlinkableGames.length && unlinkableGames.length > 0
+                ? "Desmarcar todos"
+                : "Selecionar todos"}
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Buscar jogo..."
+                className="w-44 rounded-md border border-white/[0.08] bg-[#0a0a0b] py-1 pl-8 pr-2.5 text-[12px] text-zinc-100 outline-none focus:border-white/25"
+              />
+            </div>
+            <button
+              onClick={handleLinkBatch}
+              disabled={busy || !selectedCloudPath || selectedGameIds.length === 0}
+              className="flex items-center gap-1.5 rounded-md bg-zinc-100 px-3 py-1 text-[11px] font-semibold text-zinc-950 transition hover:bg-zinc-200 disabled:opacity-35"
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              Linkar Selecionados ({selectedGameIds.length})
+            </button>
+          </div>
+        </div>
+        <div className="max-h-80 divide-y divide-white/[0.05] overflow-y-auto">
+          {unlinkableGames.length === 0 ? (
+            <div className="py-8 text-center text-[12px] text-zinc-500">
+              Todos os jogos detectados já estão linkados ou nenhum foi escaneado.
+            </div>
+          ) : (
+            unlinkableGames.map((g) => {
+              const checked = selectedGameIds.includes(g.id);
+              return (
+                <div
+                  key={g.id}
+                  className={`flex items-center justify-between gap-3 px-4 py-2 text-[12px] transition ${
+                    checked ? "bg-white/[0.05]" : "hover:bg-white/[0.02]"
+                  }`}
+                >
+                  <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setSelectedGameIds((prev) =>
+                          prev.includes(g.id)
+                            ? prev.filter((x) => x !== g.id)
+                            : [...prev, g.id]
+                        )
+                      }
+                      className="h-3.5 w-3.5 accent-zinc-100"
+                    />
+                    <span className="truncate font-medium text-zinc-200">{g.name}</span>
+                    <span className="tnum text-[11px] text-zinc-500">
+                      {formatBytes(g.total_size_bytes)} · {g.file_count} arq
+                    </span>
+                  </label>
+                  <button
+                    onClick={() => handleLinkSingle(g)}
+                    disabled={busy || !selectedCloudPath}
+                    className="rounded border border-white/[0.1] bg-[#0e0e10] px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.08] disabled:opacity-35"
+                  >
+                    Linkar
+                  </button>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      {/* Active Links (Batch Unlink) */}
+      <div className="overflow-hidden rounded-lg border border-white/[0.075] bg-[#141417]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.075] px-4 py-3">
+          <h3 className="text-[13px] font-semibold text-zinc-100">
+            Links Ativos ({links.length})
+          </h3>
+          {links.length > 0 && (
+            <button
+              onClick={handleUnlinkBatch}
+              disabled={busy || selectedLinkIds.length === 0}
+              className="flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#0e0e10] px-3 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.08] disabled:opacity-35"
+            >
+              <Unlink className="h-3 w-3" />
+              Deslinkar ({selectedLinkIds.length})
+            </button>
+          )}
+        </div>
+        {links.length === 0 ? (
+          <div className="py-6 text-center text-[12px] text-zinc-500">
+            Nenhum save linkado ainda.
+          </div>
+        ) : (
+          <div className="divide-y divide-white/[0.05]">
+            {links.map((l) => (
+              <label
+                key={l.id}
+                className="flex cursor-pointer items-center justify-between gap-3 px-4 py-2.5 text-[12px] hover:bg-white/[0.02]"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <input
+                    type="checkbox"
+                    checked={selectedLinkIds.includes(l.id)}
+                    onChange={() =>
+                      setSelectedLinkIds((prev) =>
+                        prev.includes(l.id)
+                          ? prev.filter((x) => x !== l.id)
+                          : [...prev, l.id]
+                      )
+                    }
+                    className="h-3.5 w-3.5 accent-zinc-100"
+                  />
+                  <div className="min-w-0">
+                    <div className="font-medium text-zinc-100">{l.game_name}</div>
+                    <div className="font-mono-path truncate text-[10px] text-zinc-500">
+                      {l.original_path} → {l.cloud_path}
+                    </div>
+                  </div>
+                </div>
+                <span className="text-[10px] font-medium uppercase text-emerald-400">
+                  {l.status}
+                </span>
+              </label>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Relink Wizard (Batch Relink) */}
+      <div className="overflow-hidden rounded-lg border border-white/[0.075] bg-[#141417]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.075] px-4 py-3">
           <div>
-            <h3 className="text-sm font-semibold text-white">Wizard de Relink (PC Novo)</h3>
-            <p className="text-xs text-slate-400">
-              Escaneia a pasta `GameSaveCraft/` na nuvem e recria junctions em 1 clique.
+            <h3 className="text-[13px] font-semibold text-zinc-100">
+              Wizard de Relink (PC Novo)
+            </h3>
+            <p className="text-[11px] text-zinc-500">
+              Escaneia a pasta GameSaveCraft/ na nuvem e recria junctions em lote.
             </p>
           </div>
-          <button
-            onClick={handleScanRelink}
-            disabled={!selectedCloudPath}
-            className="flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-40"
-          >
-            <RefreshCw className="h-3.5 w-3.5" /> Escanear Nuvem
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleScanRelink}
+              disabled={!selectedCloudPath}
+              className="flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#0e0e10] px-3 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.08] disabled:opacity-35"
+            >
+              <RefreshCw className="h-3 w-3" /> Escanear Nuvem
+            </button>
+            {relinkCandidates.length > 0 && (
+              <button
+                onClick={handleRelinkBatch}
+                disabled={selectedRelinkPaths.length === 0}
+                className="rounded-md bg-zinc-100 px-3 py-1 text-[11px] font-semibold text-zinc-950 disabled:opacity-35"
+              >
+                Relinkar ({selectedRelinkPaths.length})
+              </button>
+            )}
+          </div>
         </div>
         {relinkCandidates.length > 0 && (
-          <div className="mt-3 space-y-2">
+          <div className="divide-y divide-white/[0.05]">
             {relinkCandidates.map((c) => (
-              <div
+              <label
                 key={c.cloud_path}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#242c40] bg-[#0d1018] px-3.5 py-2.5 text-xs"
+                className="flex cursor-pointer items-center justify-between gap-3 px-4 py-2.5 text-[12px]"
               >
-                <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-white">{c.game_name}</div>
-                  <div className="font-mono-path truncate text-[10px] text-slate-400">
-                    {c.suggested_target_path ?? "Sem destino automático"}
+                <div className="flex min-w-0 items-center gap-3">
+                  <input
+                    type="checkbox"
+                    disabled={c.already_linked || !c.suggested_target_path}
+                    checked={selectedRelinkPaths.includes(c.cloud_path)}
+                    onChange={() =>
+                      setSelectedRelinkPaths((prev) =>
+                        prev.includes(c.cloud_path)
+                          ? prev.filter((x) => x !== c.cloud_path)
+                          : [...prev, c.cloud_path]
+                      )
+                    }
+                    className="h-3.5 w-3.5 accent-zinc-100"
+                  />
+                  <div className="min-w-0">
+                    <div className="font-medium text-zinc-200">{c.game_name}</div>
+                    <div className="font-mono-path truncate text-[10px] text-zinc-500">
+                      {c.suggested_target_path ?? "Sem destino automático"}
+                    </div>
                   </div>
                 </div>
-                <button
-                  onClick={() => handleRelinkOne(c)}
-                  disabled={c.already_linked || !c.suggested_target_path}
-                  className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white disabled:opacity-40"
-                >
-                  {c.already_linked ? "Já Linkado" : "Relinkar"}
-                </button>
-              </div>
+                <span className="text-[10px] text-zinc-500">
+                  {c.already_linked ? "Já linkado" : "Pronto"}
+                </span>
+              </label>
             ))}
           </div>
         )}
       </div>
 
-      {/* Git / Rclone Cloud Backup Sync */}
-      <div className="rounded-2xl border border-[#242c40] bg-[#111520] p-5">
-        <div className="mb-3 flex items-center gap-2">
-          <GitBranch className="h-4 w-4 text-indigo-400" />
-          <h3 className="text-sm font-semibold text-white">Sync via Git / Rclone</h3>
-        </div>
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <div className="space-y-2 rounded-xl border border-[#242c40] bg-[#0d1018] p-3">
-            <div className="flex justify-between text-xs">
-              <span className="font-semibold text-slate-200">Git Remote</span>
-              <span className={tools.git_available ? "text-emerald-400" : "text-slate-500"}>
-                {tools.git_available ? "git OK" : "não encontrado"}
-              </span>
-            </div>
-            <div className="flex gap-2">
-              <input
-                value={gitRemote}
-                onChange={(e) => setGitRemote(e.target.value)}
-                placeholder="https://github.com/user/my-saves.git"
-                className="font-mono-path flex-1 rounded-lg border border-[#242c40] bg-[#090b10] px-2.5 py-1.5 text-[11px] text-white outline-none"
-              />
-              <button
-                onClick={handleGitSync}
-                disabled={!tools.git_available || !gitRemote.trim()}
-                className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
-              >
-                Push
-              </button>
-            </div>
+      {/* Git / Rclone */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        <div className="rounded-lg border border-white/[0.075] bg-[#141417] p-4">
+          <div className="mb-2 flex items-center justify-between text-[12px]">
+            <span className="flex items-center gap-1.5 font-medium text-zinc-200">
+              <GitBranch className="h-3.5 w-3.5 text-zinc-400" /> Git Remote
+            </span>
+            <span className={tools.git_available ? "text-emerald-400" : "text-zinc-600"}>
+              {tools.git_available ? "OK" : "ausente"}
+            </span>
           </div>
-
-          <div className="space-y-2 rounded-xl border border-[#242c40] bg-[#0d1018] p-3">
-            <div className="flex justify-between text-xs">
-              <span className="font-semibold text-slate-200">Rclone Target</span>
-              <span className={tools.rclone_available ? "text-emerald-400" : "text-slate-500"}>
-                {tools.rclone_available ? "rclone OK" : "não instalado"}
-              </span>
-            </div>
-            <div className="flex gap-2">
-              <input
-                value={rcloneRemote}
-                onChange={(e) => setRcloneRemote(e.target.value)}
-                placeholder="gdrive:GameSaveCraft"
-                className="font-mono-path flex-1 rounded-lg border border-[#242c40] bg-[#090b10] px-2.5 py-1.5 text-[11px] text-white outline-none"
-              />
-              <button
-                onClick={handleRcloneSync}
-                disabled={!tools.rclone_available || !rcloneRemote.trim()}
-                className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
-              >
-                Sync
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Active Links */}
-      <div className="rounded-2xl border border-[#242c40] bg-[#111520] p-5">
-        <h3 className="mb-3 text-sm font-semibold text-white">
-          Links Ativos ({links.length})
-        </h3>
-        {links.length === 0 ? (
-          <p className="py-4 text-center text-xs text-slate-500">Nenhum save linkado ainda.</p>
-        ) : (
-          <div className="space-y-2">
-            {links.map((l) => (
-              <div
-                key={l.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#242c40] bg-[#0d1018] px-4 py-3 text-xs"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-white">{l.game_name}</div>
-                  <div className="font-mono-path truncate text-[11px] text-slate-400">
-                    {l.original_path} → {l.cloud_path}
-                  </div>
-                </div>
-                <button
-                  onClick={() => handleUnlink(l.id, l.game_name)}
-                  disabled={busy}
-                  className="flex items-center gap-1.5 rounded-xl border border-[#242c40] px-3 py-1.5 text-slate-300 hover:bg-[#181e2e]"
-                >
-                  <Unlink className="h-3.5 w-3.5" /> Unlink
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Available Games */}
-      <div className="rounded-2xl border border-[#242c40] bg-[#111520] p-5">
-        <h3 className="mb-3 text-sm font-semibold text-white">
-          Disponíveis para Link ({unlinkableGames.length})
-        </h3>
-        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-          {unlinkableGames.slice(0, 60).map((g) => (
-            <div
-              key={g.id}
-              className="flex items-center justify-between gap-3 rounded-xl border border-[#242c40] bg-[#0d1018] px-4 py-2.5 text-xs"
+          <div className="flex gap-2">
+            <input
+              value={gitRemote}
+              onChange={(e) => setGitRemote(e.target.value)}
+              placeholder="https://github.com/user/saves.git"
+              className="font-mono-path flex-1 rounded-md border border-white/[0.08] bg-[#0a0a0b] px-2.5 py-1.5 text-[11px] text-zinc-100 outline-none"
+            />
+            <button
+              onClick={handleGitSync}
+              disabled={!tools.git_available || !gitRemote.trim()}
+              className="rounded-md bg-zinc-100 px-3 py-1.5 text-[11px] font-semibold text-zinc-950 disabled:opacity-35"
             >
-              <div className="min-w-0">
-                <div className="truncate font-semibold text-white">{g.name}</div>
-                <div className="text-[11px] text-slate-500">
-                  {formatBytes(g.total_size_bytes)} · {g.file_count} files
-                </div>
-              </div>
-              <button
-                onClick={() => handleLink(g)}
-                disabled={busy || !selectedCloudPath}
-                className="flex shrink-0 items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 font-semibold text-white disabled:opacity-40"
-              >
-                <Link2 className="h-3.5 w-3.5" /> Link
-              </button>
-            </div>
-          ))}
+              Push
+            </button>
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-white/[0.075] bg-[#141417] p-4">
+          <div className="mb-2 flex items-center justify-between text-[12px]">
+            <span className="font-medium text-zinc-200">Rclone Target</span>
+            <span className={tools.rclone_available ? "text-emerald-400" : "text-zinc-600"}>
+              {tools.rclone_available ? "OK" : "ausente"}
+            </span>
+          </div>
+          <div className="flex gap-2">
+            <input
+              value={rcloneRemote}
+              onChange={(e) => setRcloneRemote(e.target.value)}
+              placeholder="gdrive:GameSaveCraft"
+              className="font-mono-path flex-1 rounded-md border border-white/[0.08] bg-[#0a0a0b] px-2.5 py-1.5 text-[11px] text-zinc-100 outline-none"
+            />
+            <button
+              onClick={handleRcloneSync}
+              disabled={!tools.rclone_available || !rcloneRemote.trim()}
+              className="rounded-md bg-zinc-100 px-3 py-1.5 text-[11px] font-semibold text-zinc-950 disabled:opacity-35"
+            >
+              Sync
+            </button>
+          </div>
         </div>
       </div>
     </div>

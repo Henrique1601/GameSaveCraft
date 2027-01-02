@@ -1,4 +1,4 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import { CalendarClock, Play, Plus, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import { formatRelativeDate } from "../lib/format";
@@ -78,19 +78,19 @@ export function ScheduledView({ tasks, onRefresh, onToast }: ScheduledViewProps)
       </div>
 
       {/* Create Form */}
-      <div className="rounded-2xl border border-[#242c40] bg-[#111520] p-5">
+      <div className="rounded-2xl border border-[rgba(255,255,255,0.08)] bg-[#141417] p-5">
         <h3 className="mb-4 text-sm font-semibold text-white">Create Scheduled Task</h3>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Task name"
-            className="rounded-xl border border-[#242c40] bg-[#090b10] px-3 py-2 text-sm text-white outline-none focus:border-indigo-500 md:col-span-2"
+            className="rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0a0a0b] px-3 py-2 text-sm text-white outline-none focus:border-white/30 md:col-span-2"
           />
           <select
             value={scheduleType}
             onChange={(e) => setScheduleType(e.target.value)}
-            className="rounded-xl border border-[#242c40] bg-[#090b10] px-3 py-2 text-sm text-white outline-none"
+            className="rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0a0a0b] px-3 py-2 text-sm text-white outline-none"
           >
             <option value="daily">Daily</option>
             <option value="weekly">Weekly</option>
@@ -103,21 +103,21 @@ export function ScheduledView({ tasks, onRefresh, onToast }: ScheduledViewProps)
               min={15}
               value={intervalMinutes}
               onChange={(e) => setIntervalMinutes(Number(e.target.value))}
-              className="rounded-xl border border-[#242c40] bg-[#090b10] px-3 py-2 text-sm text-white outline-none"
+              className="rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0a0a0b] px-3 py-2 text-sm text-white outline-none"
             />
           ) : (
             <input
               type="time"
               value={timeHhmm}
               onChange={(e) => setTimeHhmm(e.target.value)}
-              className="rounded-xl border border-[#242c40] bg-[#090b10] px-3 py-2 text-sm text-white outline-none"
+              className="rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0a0a0b] px-3 py-2 text-sm text-white outline-none"
             />
           )}
         </div>
         <div className="mt-4 flex justify-end">
           <button
             onClick={handleCreate}
-            className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+            className="flex items-center gap-1.5 rounded-xl bg-zinc-100 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-zinc-200"
           >
             <Plus className="h-4 w-4" /> Add Schedule
           </button>
@@ -125,7 +125,7 @@ export function ScheduledView({ tasks, onRefresh, onToast }: ScheduledViewProps)
       </div>
 
       {/* Tasks List */}
-      <div className="rounded-2xl border border-[#242c40] bg-[#111520] p-5">
+      <div className="rounded-2xl border border-[rgba(255,255,255,0.08)] bg-[#141417] p-5">
         <h3 className="mb-3 text-sm font-semibold text-white">
           Configured Tasks ({tasks.length})
         </h3>
@@ -139,12 +139,12 @@ export function ScheduledView({ tasks, onRefresh, onToast }: ScheduledViewProps)
             {tasks.map((t) => (
               <div
                 key={t.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#242c40] bg-[#0d1018] px-4 py-3 text-xs"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0e0e10] px-4 py-3 text-xs"
               >
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-semibold text-white">{t.name}</span>
-                    <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-indigo-300">
+                    <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-semibold uppercase text-zinc-200">
                       {t.schedule_type}
                     </span>
                     <span className="text-slate-400">
@@ -170,13 +170,13 @@ export function ScheduledView({ tasks, onRefresh, onToast }: ScheduledViewProps)
                   </button>
                   <button
                     onClick={() => handleRunNow(t)}
-                    className="flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-500"
+                    className="flex items-center gap-1 rounded-lg bg-zinc-100 px-3 py-1.5 font-semibold text-zinc-950 hover:bg-zinc-200"
                   >
                     <Play className="h-3 w-3" /> Run Now
                   </button>
                   <button
                     onClick={() => handleDelete(t.id)}
-                    className="rounded-lg border border-[#242c40] p-1.5 text-slate-400 hover:border-red-500/40 hover:text-red-300"
+                    className="rounded-lg border border-[rgba(255,255,255,0.08)] p-1.5 text-slate-400 hover:border-red-500/40 hover:text-red-300"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>

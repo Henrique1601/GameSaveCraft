@@ -2,14 +2,21 @@
 
 :root {
   color-scheme: dark;
-  --bg: #090b10;
-  --surface: #111520;
-  --surface-hover: #181e2e;
-  --border: #242c40;
-  --accent: #6366f1;
-  --emerald: #10b981;
-  --amber: #f59e0b;
-  --red: #ef4444;
+  /* Carbon Forge — 3-layer design tokens */
+  --bg-canvas: #0a0a0b;
+  --bg-sidebar: #0e0e10;
+  --bg-surface: #141417;
+  --bg-elevated: #1a1a1e;
+  --border-hairline: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --text-primary: #fafafa;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+  --accent-primary: #fafafa;
+  --accent-fg: #0a0a0b;
+  --status-ok: #22c55e;
+  --status-warn: #f59e0b;
+  --status-err: #ef4444;
 }
 
 * {
@@ -21,20 +28,37 @@ body,
 #root {
   height: 100%;
   margin: 0;
-  background-color: var(--bg);
-  color: #f1f5f9;
-  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
 .font-mono-path {
-  font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
 }
 
-/* Custom sleek scrollbars */
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 1.5px solid rgba(255, 255, 255, 0.45);
+  outline-offset: 1px;
+}
+
+/* Tactile button press */
+button:not(:disabled):active {
+  transform: scale(0.985);
+}
+
+/* Refined carbon scrollbars */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 
 ::-webkit-scrollbar-track {
@@ -42,10 +66,10 @@ body,
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #242c40;
+  background: rgba(255, 255, 255, 0.1);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: rgba(255, 255, 255, 0.18);
 }

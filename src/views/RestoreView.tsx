@@ -1,4 +1,4 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import {
   ArchiveRestore,
   CheckCircle2,
@@ -133,22 +133,22 @@ export function RestoreView({
             Verifique SHA-256, faça diff seletivo por arquivo ou importe lotes legados `.gsba`.
           </p>
         </div>
-        <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-[#242c40] bg-[#111520] px-3.5 py-2 text-xs text-slate-300">
+        <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#141417] px-3.5 py-2 text-xs text-slate-300">
           <input
             type="checkbox"
             checked={createSafety}
             onChange={(e) => setCreateSafety(e.target.checked)}
-            className="accent-indigo-500"
+            className="accent-zinc-100"
           />
           Backup de segurança antes de restaurar
         </label>
       </div>
 
       {/* Batch .gsba Import Card */}
-      <div className="rounded-2xl border border-indigo-500/30 bg-gradient-to-r from-[#121628] to-[#111520] p-5">
+      <div className="rounded-2xl border border-white/[0.12] bg-gradient-to-r from-[#141417] to-[#111113] p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-start gap-3.5">
-            <div className="rounded-xl bg-indigo-500/15 p-3 text-indigo-400">
+            <div className="rounded-xl bg-white/[0.06] p-3 text-zinc-300">
               <FileArchive className="h-5 w-5" />
             </div>
             <div>
@@ -158,12 +158,12 @@ export function RestoreView({
               <p className="mt-0.5 text-xs text-slate-400">
                 Multi-engine automático: ZIP + sevenz-rust + Windows bsdtar + 7z CLI fallback.
               </p>
-              <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-xs text-indigo-200">
+              <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-xs text-zinc-200">
                 <input
                   type="checkbox"
                   checked={convertToSnapshots}
                   onChange={(e) => setConvertToSnapshots(e.target.checked)}
-                  className="accent-indigo-500"
+                  className="accent-zinc-100"
                 />
                 Converter automaticamente para snapshots do GameSaveCraft
               </label>
@@ -173,7 +173,7 @@ export function RestoreView({
             <button
               onClick={handleImportFiles}
               disabled={importing}
-              className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+              className="flex items-center gap-2 rounded-xl bg-zinc-100 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-zinc-200 disabled:opacity-50"
             >
               <FolderUp className="h-4 w-4" />
               {importing ? "Importando..." : "Selecionar Arquivo(s)"}
@@ -181,7 +181,7 @@ export function RestoreView({
             <button
               onClick={handleImportFolder}
               disabled={importing}
-              className="flex items-center gap-2 rounded-xl border border-indigo-500/40 bg-[#181e2e] px-4 py-2 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/20 disabled:opacity-50"
+              className="flex items-center gap-2 rounded-xl border border-white/[0.14] bg-[#1a1a1e] px-4 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-200/20 disabled:opacity-50"
             >
               <FolderOpen className="h-4 w-4" />
               Importar Pasta
@@ -197,7 +197,7 @@ export function RestoreView({
         </div>
 
         {batchResult && (
-          <div className="mt-4 space-y-2 rounded-xl border border-[#242c40] bg-[#090b10] p-4 text-xs">
+          <div className="mt-4 space-y-2 rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0a0a0b] p-4 text-xs">
             <div className="flex items-center justify-between font-semibold">
               <span className="text-white">Resultado do Lote</span>
               <span className="text-emerald-400">
@@ -208,7 +208,7 @@ export function RestoreView({
               {batchResult.items.map((item, idx) => (
                 <div
                   key={idx}
-                  className="flex items-start gap-2 rounded-lg border border-[#1e2638] bg-[#0d1018] px-3 py-2"
+                  className="flex items-start gap-2 rounded-lg border border-[rgba(255,255,255,0.06)] bg-[#0e0e10] px-3 py-2"
                 >
                   {item.success ? (
                     <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
@@ -235,7 +235,7 @@ export function RestoreView({
       </div>
 
       {/* Snapshot Timeline */}
-      <div className="rounded-2xl border border-[#242c40] bg-[#111520] p-5">
+      <div className="rounded-2xl border border-[rgba(255,255,255,0.08)] bg-[#141417] p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-sm font-semibold text-white">
             Histórico de Snapshots ({filtered.length})
@@ -244,7 +244,7 @@ export function RestoreView({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filtrar por nome..."
-            className="w-60 rounded-xl border border-[#242c40] bg-[#090b10] px-3 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-indigo-500"
+            className="w-60 rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0a0a0b] px-3 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-white/30"
           />
         </div>
 
@@ -258,12 +258,12 @@ export function RestoreView({
             {filtered.map((s) => (
               <div
                 key={s.id}
-                className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#242c40] bg-[#0d1018] px-4 py-3.5"
+                className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0e0e10] px-4 py-3.5"
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-semibold text-white">{s.game_name}</span>
-                    <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-indigo-300">
+                    <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-semibold uppercase text-zinc-200">
                       {s.source}
                     </span>
                     {s.codec && (
@@ -297,9 +297,9 @@ export function RestoreView({
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => handleOpenDiff(s)}
-                    className="flex items-center gap-1.5 rounded-xl border border-[#242c40] bg-[#111520] px-3 py-2 text-xs font-medium text-slate-200 hover:bg-[#181e2e]"
+                    className="flex items-center gap-1.5 rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#141417] px-3 py-2 text-xs font-medium text-slate-200 hover:bg-[#1a1a1e]"
                   >
-                    <FileDiff className="h-3.5 w-3.5 text-indigo-400" /> Diff
+                    <FileDiff className="h-3.5 w-3.5 text-zinc-300" /> Diff
                   </button>
                   <button
                     onClick={() => onRestore(s.id, createSafety)}
@@ -311,7 +311,7 @@ export function RestoreView({
                   <button
                     onClick={() => onDelete(s.id)}
                     disabled={busy}
-                    className="rounded-xl border border-[#242c40] p-2 text-slate-400 transition hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300"
+                    className="rounded-xl border border-[rgba(255,255,255,0.08)] p-2 text-slate-400 transition hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -329,10 +329,10 @@ export function RestoreView({
           onClick={() => setDiffSnapshot(null)}
         >
           <div
-            className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#2d374e] bg-[#0f131d] shadow-2xl"
+            className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[rgba(255,255,255,0.14)] bg-[#141417] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-[#242c40] px-5 py-4">
+            <div className="flex items-center justify-between border-b border-[rgba(255,255,255,0.08)] px-5 py-4">
               <div>
                 <h3 className="text-base font-bold text-white">
                   Diff & Restauração Seletiva — {diffSnapshot.game_name}
@@ -343,7 +343,7 @@ export function RestoreView({
               </div>
               <button
                 onClick={() => setDiffSnapshot(null)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-[#181e2e] hover:text-white"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-[#1a1a1e] hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -361,7 +361,7 @@ export function RestoreView({
                 return (
                   <label
                     key={d.archive_entry}
-                    className="flex cursor-pointer items-center gap-3 rounded-xl border border-[#242c40] bg-[#111520] px-3 py-2"
+                    className="flex cursor-pointer items-center gap-3 rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#141417] px-3 py-2"
                   >
                     <input
                       type="checkbox"
@@ -373,7 +373,7 @@ export function RestoreView({
                             : [...prev, d.archive_entry]
                         )
                       }
-                      className="accent-indigo-500"
+                      className="accent-zinc-100"
                     />
                     <div className="min-w-0 flex-1">
                       <div className="font-mono-path truncate text-slate-200">{d.target_path}</div>
@@ -394,7 +394,7 @@ export function RestoreView({
               })}
             </div>
 
-            <div className="flex items-center justify-between border-t border-[#242c40] px-5 py-3.5">
+            <div className="flex items-center justify-between border-t border-[rgba(255,255,255,0.08)] px-5 py-3.5">
               <button
                 onClick={() =>
                   setSelectedDiffEntries(
@@ -403,7 +403,7 @@ export function RestoreView({
                       : diffEntries.map((d) => d.archive_entry)
                   )
                 }
-                className="text-xs font-medium text-indigo-400 hover:text-indigo-300"
+                className="text-xs font-medium text-zinc-300 hover:text-zinc-200"
               >
                 Alternar todos
               </button>

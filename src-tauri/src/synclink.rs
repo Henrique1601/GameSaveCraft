@@ -7,7 +7,10 @@ use uuid::Uuid;
 use walkdir::WalkDir;
 
 use crate::manifest;
-use crate::models::{CloudProviderInfo, CloudRelinkCandidate, SyncLinkRecord, SyncToolStatus};
+use crate::models::{
+    BatchLinkRequest, BatchRelinkRequest, BatchSyncItemResult, BatchSyncResult, CloudProviderInfo,
+    CloudRelinkCandidate, SyncLinkRecord, SyncToolStatus,
+};
 use crate::paths::{is_junction_path, PathEnv};
 use crate::storage;
 
@@ -376,4 +379,127 @@ pub fn sync_backup_dir_with_rclone(remote_target: &str) -> Result<String, String
     let msg = format!("Synced backups to rclone target: {remote_target}");
     storage::append_log("synclink", "success", "Rclone sync completed", &msg);
     Ok(msg)
+}
+
+pub fn link_game_saves_batch(
+    items: Vec<BatchLinkRequest>,
+    cloud_root: &str,
+    provider_name: &str,
+) -> BatchSyncResult {
+    let total = items.len();
+    let mut succeeded = 0usize;
+    let mut failed = 0usize;
+    let mut results = Vec::with_capacity(total);
+
+    for item in items {
+        match link_game_save(
+            &item.game_id,
+            &item.game_name,
+            &item.original_path,
+            cloud_root,
+            provider_name,
+        ) {
+            Ok(rec) => {
+                succeeded += 1;
+                results.push(BatchSyncItemResult {
+                    name: item.game_name,
+                    success: true,
+                    message: format!("→ {}", rec.cloud_path),
+                });
+            }
+            Err(err) => {
+                failed += 1;
+                results.push(BatchSyncItemResult {
+                    name: item.game_name,
+                    success: false,
+                    message: err,
+                });
+            }
+        }
+    }
+
+    BatchSyncResult {
+        total,
+        succeeded,
+        failed,
+        items: results,
+    }
+}
+
+pub fn unlink_game_saves_batch(record_ids: Vec<String>, keep_cloud_copy: bool) -> BatchSyncResult {
+    let total = record_ids.len();
+    let mut succeeded = 0usize;
+    let mut failed = 0usize;
+    let mut results = Vec::with_capacity(total);
+
+    for id in record_ids {
+        match unlink_game_save(&id, keep_cloud_copy) {
+            Ok(()) => {
+                succeeded += 1;
+                results.push(BatchSyncItemResult {
+                    name: id,
+                    success: true,
+                    message: "Unlinked".to_string(),
+                });
+            }
+            Err(err) => {
+                failed += 1;
+                results.push(BatchSyncItemResult {
+                    name: id,
+                    success: false,
+                    message: err,
+                });
+            }
+        }
+    }
+
+    BatchSyncResult {
+        total,
+        succeeded,
+        failed,
+        items: results,
+    }
+}
+
+pub fn relink_from_cloud_batch(
+    items: Vec<BatchRelinkRequest>,
+    provider_name: &str,
+) -> BatchSyncResult {
+    let total = items.len();
+    let mut succeeded = 0usize;
+    let mut failed = 0usize;
+    let mut results = Vec::with_capacity(total);
+
+    for item in items {
+        match relink_from_cloud(
+            &item.cloud_folder,
+            &item.target_original_path,
+            &item.game_name,
+            provider_name,
+        ) {
+            Ok(rec) => {
+                succeeded += 1;
+                results.push(BatchSyncItemResult {
+                    name: item.game_name,
+                    success: true,
+                    message: format!("Linked → {}", rec.original_path),
+                });
+            }
+            Err(err) => {
+                failed += 1;
+                results.push(BatchSyncItemResult {
+                    name: item.game_name,
+                    success: false,
+                    message: err,
+                });
+            }
+        }
+    }
+
+    BatchSyncResult {
+        total,
+        succeeded,
+        failed,
+        items: results,
+    }
 }

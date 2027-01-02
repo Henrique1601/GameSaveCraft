@@ -194,6 +194,7 @@ export interface AppSettings {
   encryption_enabled: boolean;
   guardian_enabled: boolean;
   detect_steamemu: boolean;
+  custom_scan_roots?: string[];
 }
 
 export interface TaskLogEntry {
@@ -291,6 +292,31 @@ export interface CasStats {
 export interface EncryptionStatus {
   enabled: boolean;
   unlocked: boolean;
+}
+
+export interface BatchLinkRequest {
+  game_id: string;
+  game_name: string;
+  original_path: string;
+}
+
+export interface BatchRelinkRequest {
+  cloud_folder: string;
+  target_original_path: string;
+  game_name: string;
+}
+
+export interface BatchSyncItemResult {
+  name: string;
+  success: boolean;
+  message: string;
+}
+
+export interface BatchSyncResult {
+  total: number;
+  succeeded: number;
+  failed: number;
+  items: BatchSyncItemResult[];
 }
 
 export type ViewId =

@@ -4,6 +4,9 @@ import type {
   AppSettings,
   AppUpdateInfo,
   BackupSnapshot,
+  BatchLinkRequest,
+  BatchRelinkRequest,
+  BatchSyncResult,
   CasStats,
   CloudProviderInfo,
   CloudRelinkCandidate,
@@ -61,6 +64,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   encryption_enabled: false,
   guardian_enabled: true,
   detect_steamemu: true,
+  custom_scan_roots: [],
 };
 
 export const api = {
@@ -233,6 +237,37 @@ export const api = {
       gameName,
       providerName,
     }),
+  linkGameSavesBatch: (
+    items: BatchLinkRequest[],
+    cloudRoot: string,
+    providerName: string
+  ) =>
+    safeInvoke<BatchSyncResult>("link_game_saves_batch", {
+      items,
+      cloudRoot,
+      providerName,
+    }),
+  unlinkGameSavesBatch: (recordIds: string[], keepCloudCopy: boolean) =>
+    safeInvoke<BatchSyncResult>("unlink_game_saves_batch", {
+      recordIds,
+      keepCloudCopy,
+    }),
+  relinkFromCloudBatch: (items: BatchRelinkRequest[], providerName: string) =>
+    safeInvoke<BatchSyncResult>("relink_from_cloud_batch", {
+      items,
+      providerName,
+    }),
+  addScanRoots: (roots: string[]) =>
+    safeInvoke<AppSettings>("add_scan_roots", { roots }),
+  removeScanRoot: (root: string) =>
+    safeInvoke<AppSettings>("remove_scan_root", { root }),
+  pickMultipleFolders: async (title = "Select Game Folders"): Promise<string[]> => {
+    if (!isTauri()) return [];
+    const selected = await open({ directory: true, multiple: true, title });
+    if (Array.isArray(selected)) return selected;
+    if (typeof selected === "string") return [selected];
+    return [];
+  },
   listDrives: () => safeInvoke<DriveInfo[]>("list_drives", undefined, []),
   checkLaunchers: () =>
     safeInvoke<LauncherStatus>("check_launchers", undefined, {

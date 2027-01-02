@@ -304,8 +304,30 @@ export function App() {
     }
   };
 
+  const handleAddScanRoots = async (roots: string[]) => {
+    try {
+      const updated = await api.addScanRoots(roots);
+      setSettings(updated);
+      pushToast("success", `${roots.length} fonte(s) de scan adicionada(s).`);
+      await handleScan();
+    } catch (err) {
+      pushToast("error", String(err));
+    }
+  };
+
+  const handleRemoveScanRoot = async (root: string) => {
+    try {
+      const updated = await api.removeScanRoot(root);
+      setSettings(updated);
+      pushToast("info", `Fonte removida: ${root}`);
+      await handleScan();
+    } catch (err) {
+      pushToast("error", String(err));
+    }
+  };
+
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#090b10] text-slate-100">
+    <div className="flex h-screen w-screen overflow-hidden bg-[#0a0a0b] text-zinc-100">
       <Sidebar
         active={view}
         onSelect={setView}
@@ -336,10 +358,14 @@ export function App() {
         {view === "backup" && (
           <BackupView
             games={detectedGames}
+            drives={drives}
+            scanRoots={settings?.custom_scan_roots ?? []}
             watcher={watcher}
             exitWatcher={exitWatcher}
             busy={busy}
             onScan={handleScan}
+            onAddScanRoots={handleAddScanRoots}
+            onRemoveScanRoot={handleRemoveScanRoot}
             onBackupSelected={handleBackupSelected}
             onStartWatcher={handleStartWatcher}
             onStopWatcher={handleStopWatcher}
