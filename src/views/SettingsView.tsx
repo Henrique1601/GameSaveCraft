@@ -17,9 +17,12 @@ interface SettingsViewProps {
   manifest: ManifestStatus | null;
   logs: TaskLogEntry[];
   busy: boolean;
+  updateInfo: AppUpdateInfo | null;
   onSaveSettings: (s: AppSettings) => void;
   onSyncManifest: () => void;
   onClearLogs: () => void;
+  onCheckUpdate: () => Promise<void>;
+  onInstallUpdate: () => void;
 }
 
 export function SettingsView({
@@ -27,13 +30,15 @@ export function SettingsView({
   manifest,
   logs,
   busy,
+  updateInfo,
   onSaveSettings,
   onSyncManifest,
   onClearLogs,
+  onCheckUpdate,
+  onInstallUpdate,
 }: SettingsViewProps) {
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [logFilter, setLogFilter] = useState("all");
-  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [casStats, setCasStats] = useState<CasStats | null>(null);
   const [encStatus, setEncStatus] = useState<EncryptionStatus>({ enabled: false, unlocked: false });
@@ -65,7 +70,7 @@ export function SettingsView({
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
     try {
-      setUpdateInfo(await api.checkAppUpdate());
+      await onCheckUpdate();
     } finally {
       setCheckingUpdate(false);
     }
@@ -253,6 +258,17 @@ export function SettingsView({
           <label className="flex cursor-pointer items-center gap-2">
             <input
               type="checkbox"
+              checked={draft.auto_check_updates !== false}
+              onChange={(e) =>
+                setDraft({ ...draft, auto_check_updates: e.target.checked })
+              }
+              className="accent-zinc-100"
+            />
+            Verificar atualizações ao iniciar
+          </label>
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
               checked={draft.portable_mode}
               onChange={(e) =>
                 setDraft({ ...draft, portable_mode: e.target.checked })
@@ -328,14 +344,24 @@ export function SettingsView({
               : "Verifique se há uma nova release publicada."}
           </p>
         </div>
-        <button
-          onClick={handleCheckUpdate}
-          disabled={checkingUpdate}
-          className="flex items-center gap-2 rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0e0e10] px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-[#1a1a1e]"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`} />
-          Verificar Atualizações
-        </button>
+        <div className="flex items-center gap-2">
+          {updateInfo?.has_update && updateInfo.download_url && (
+            <button
+              onClick={onInstallUpdate}
+              className="rounded-md bg-zinc-100 px-3.5 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-zinc-200"
+            >
+              Baixar e Instalar v{updateInfo.latest_version}
+            </button>
+          )}
+          <button
+            onClick={handleCheckUpdate}
+            disabled={checkingUpdate}
+            className="flex items-center gap-2 rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#0e0e10] px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-[#1a1a1e]"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`} />
+            Verificar Atualizações
+          </button>
+        </div>
       </div>
 
       {/* Manifest DB */}

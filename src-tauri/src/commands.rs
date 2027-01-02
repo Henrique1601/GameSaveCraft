@@ -14,7 +14,7 @@ use crate::models::{
     EncryptionStatus, ExitWatcherStatus, GameRule, GameplayWatcherStatus, GsbaBatchResult,
     GsbaPreview, InstalledGame, LauncherStatus, ManifestStatus, MigrationCandidate,
     MovedGameRecord, SaveHealthReport, SaveProfile, ScheduledTaskConfig, SnapshotFileDiff,
-    SyncLinkRecord, SyncToolStatus, TaskLogEntry,
+    SyncLinkRecord, SyncToolStatus, TaskLogEntry, UpdateDownloadProgress,
 };
 use crate::{backup, guardian, manifest, migrator, profiles, scanner, scheduler, spreader, storage, synclink};
 
@@ -766,17 +766,40 @@ pub fn clear_logs() -> Result<(), String> {
 }
 
 #[derive(Deserialize)]
+struct GithubAsset {
+    name: String,
+    browser_download_url: String,
+    size: u64,
+}
+
+#[derive(Deserialize)]
 struct GithubRelease {
     tag_name: String,
     html_url: String,
     body: Option<String>,
+    #[serde(default)]
+    assets: Vec<GithubAsset>,
+}
+
+fn parse_semver(v: &str) -> (u64, u64, u64) {
+    let clean = v.trim().trim_start_matches('v');
+    let mut parts = clean.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+pub fn is_newer_version(current: &str, latest: &str) -> bool {
+    parse_semver(latest) > parse_semver(current)
 }
 
 #[tauri::command]
 pub async fn check_app_update() -> Result<AppUpdateInfo, String> {
     let current = env!("CARGO_PKG_VERSION").to_string();
     let client = reqwest::Client::builder()
-        .user_agent("GameSaveCraft/2.0")
+        .user_agent("GameSaveCraft/3.2")
         .build()
         .map_err(|e| format!("HTTP client error: {e}"))?;
 
@@ -793,6 +816,9 @@ pub async fn check_app_update() -> Result<AppUpdateInfo, String> {
             has_update: false,
             release_url: "https://github.com/Henrique1601/GameSaveCraft/releases".to_string(),
             notes: "No newer release published yet.".to_string(),
+            asset_name: None,
+            download_url: None,
+            asset_size: 0,
         });
     }
 
@@ -800,10 +826,17 @@ pub async fn check_app_update() -> Result<AppUpdateInfo, String> {
         .text()
         .await
         .map_err(|e| format!("Failed reading release response: {e}"))?;
-    let rel: GithubRelease = serde_json::from_str(&body)
-        .map_err(|e| format!("Invalid release JSON: {e}"))?;
+    let rel: GithubRelease =
+        serde_json::from_str(&body).map_err(|e| format!("Invalid release JSON: {e}"))?;
     let latest_clean = rel.tag_name.trim_start_matches('v').to_string();
-    let has_update = latest_clean != current;
+    let has_update = is_newer_version(&current, &latest_clean);
+
+    // Prefer NSIS .exe installer, fallback to .msi
+    let picked = rel
+        .assets
+        .iter()
+        .find(|a| a.name.to_lowercase().ends_with(".exe"))
+        .or_else(|| rel.assets.iter().find(|a| a.name.to_lowercase().ends_with(".msi")));
 
     Ok(AppUpdateInfo {
         current_version: current,
@@ -811,5 +844,122 @@ pub async fn check_app_update() -> Result<AppUpdateInfo, String> {
         has_update,
         release_url: rel.html_url,
         notes: rel.body.unwrap_or_default(),
+        asset_name: picked.map(|a| a.name.clone()),
+        download_url: picked.map(|a| a.browser_download_url.clone()),
+        asset_size: picked.map(|a| a.size).unwrap_or(0),
     })
+}
+
+#[tauri::command]
+pub async fn download_and_install_update(
+    app: AppHandle,
+    download_url: String,
+    asset_name: String,
+) -> Result<String, String> {
+    use std::io::Write;
+
+    let temp_dir = std::env::temp_dir().join("GameSaveCraft_Update");
+    std::fs::create_dir_all(&temp_dir)
+        .map_err(|e| format!("Failed creating temp update dir: {e}"))?;
+    let safe_name = storage::sanitize_filename(
+        asset_name
+            .trim_end_matches(".exe")
+            .trim_end_matches(".msi"),
+    );
+    let ext = if asset_name.to_lowercase().ends_with(".msi") {
+        "msi"
+    } else {
+        "exe"
+    };
+    let dest = temp_dir.join(format!("{safe_name}.{ext}"));
+
+    let client = reqwest::Client::builder()
+        .user_agent("GameSaveCraft/3.2")
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+
+    let mut resp = client
+        .get(&download_url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed downloading update: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Update server returned HTTP {}", resp.status()));
+    }
+
+    let total_bytes = resp.content_length().unwrap_or(0);
+    let mut file = std::fs::File::create(&dest)
+        .map_err(|e| format!("Failed creating installer file: {e}"))?;
+    let mut downloaded_bytes: u64 = 0;
+
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Download stream error: {e}"))?
+    {
+        file.write_all(&chunk)
+            .map_err(|e| format!("Write error: {e}"))?;
+        downloaded_bytes += chunk.len() as u64;
+        let percent = if total_bytes > 0 {
+            (downloaded_bytes as f32 / total_bytes as f32 * 100.0).min(100.0)
+        } else {
+            0.0
+        };
+        let _ = app.emit(
+            "update-download-progress",
+            UpdateDownloadProgress {
+                downloaded_bytes,
+                total_bytes,
+                percent,
+            },
+        );
+    }
+
+    drop(file);
+    if downloaded_bytes == 0 {
+        return Err("Downloaded installer is empty.".to_string());
+    }
+
+    storage::append_log(
+        "update",
+        "info",
+        "Launching installer",
+        &format!("Downloaded {} ({} bytes)", dest.display(), downloaded_bytes),
+    );
+
+    #[cfg(windows)]
+    {
+        let mut cmd = if ext == "msi" {
+            let mut c = std::process::Command::new("msiexec");
+            c.args(["/i", &dest.to_string_lossy()]);
+            c
+        } else {
+            std::process::Command::new(&dest)
+        };
+        cmd.spawn()
+            .map_err(|e| format!("Failed launching installer: {e}"))?;
+    }
+
+    let app_clone = app.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        app_clone.exit(0);
+    });
+
+    Ok(format!("Installer launched: {}", dest.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_newer_version;
+
+    #[test]
+    fn compares_semver_versions_correctly() {
+        assert!(is_newer_version("3.1.0", "3.2.0"));
+        assert!(is_newer_version("3.1.0", "v4.0.0"));
+        assert!(is_newer_version("1.9.9", "1.10.0"));
+        assert!(!is_newer_version("3.2.0", "3.2.0"));
+        assert!(!is_newer_version("3.2.0", "3.1.9"));
+    }
 }

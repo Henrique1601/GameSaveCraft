@@ -255,6 +255,8 @@ pub struct AppSettings {
     pub detect_steamemu: bool,
     #[serde(default)]
     pub custom_scan_roots: Vec<String>,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
 }
 
 impl Default for AppSettings {
@@ -284,6 +286,7 @@ impl Default for AppSettings {
             guardian_enabled: true,
             detect_steamemu: true,
             custom_scan_roots: Vec::new(),
+            auto_check_updates: true,
         }
     }
 }
@@ -363,6 +366,16 @@ pub struct AppUpdateInfo {
     pub has_update: bool,
     pub release_url: String,
     pub notes: String,
+    pub asset_name: Option<String>,
+    pub download_url: Option<String>,
+    pub asset_size: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateDownloadProgress {
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub percent: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

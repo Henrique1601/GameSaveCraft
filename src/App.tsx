@@ -3,10 +3,12 @@ import { listen } from "@tauri-apps/api/event";
 import { CommandPalette } from "./components/CommandPalette";
 import { Sidebar } from "./components/Sidebar";
 import { ToastContainer, type ToastMessage } from "./components/Toast";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { api, isTauri } from "./lib/api";
 import { getTranslations } from "./lib/i18n";
 import type {
   AppSettings,
+  AppUpdateInfo,
   BackupSnapshot,
   CloudProviderInfo,
   DetectedGame,
@@ -21,6 +23,7 @@ import type {
   ScheduledTaskConfig,
   SyncLinkRecord,
   TaskLogEntry,
+  UpdateDownloadProgress,
   ViewId,
 } from "./types";
 import { BackupView } from "./views/BackupView";
@@ -68,6 +71,10 @@ export function App() {
     last_detected_game: null,
     backups_created: 0,
   });
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
+  const [showUpdateBanner, setShowUpdateBanner] = useState(true);
+  const [updateDownloading, setUpdateDownloading] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateDownloadProgress | null>(null);
 
   const t = getTranslations(settings?.language);
 
@@ -161,11 +168,40 @@ export function App() {
     );
   }, [detectedGames, handleBackupSelected]);
 
+  const handleCheckUpdate = useCallback(async () => {
+    try {
+      const info = await api.checkAppUpdate();
+      setUpdateInfo(info);
+      if (info.has_update) {
+        setShowUpdateBanner(true);
+      }
+    } catch {
+      // silent if offline
+    }
+  }, []);
+
+  const handleInstallUpdate = useCallback(async () => {
+    if (!updateInfo?.download_url || !updateInfo.asset_name) return;
+    setUpdateDownloading(true);
+    setUpdateProgress({ downloaded_bytes: 0, total_bytes: updateInfo.asset_size ?? 0, percent: 0 });
+    try {
+      const msg = await api.downloadAndInstallUpdate(
+        updateInfo.download_url,
+        updateInfo.asset_name
+      );
+      pushToast("success", msg);
+    } catch (err) {
+      pushToast("error", String(err));
+      setUpdateDownloading(false);
+    }
+  }, [pushToast, updateInfo]);
+
   useEffect(() => {
     void refreshAll().then(() => {
       void handleScan();
+      void handleCheckUpdate();
     });
-  }, [refreshAll, handleScan]);
+  }, [refreshAll, handleScan, handleCheckUpdate]);
 
   // Ctrl+K Command Palette shortcut
   useEffect(() => {
@@ -200,10 +236,14 @@ export function App() {
     const u3 = listen("tray-backup-all", () => {
       void handleBackupAll();
     });
+    const u4 = listen<UpdateDownloadProgress>("update-download-progress", (event) => {
+      setUpdateProgress(event.payload);
+    });
     return () => {
       void u1.then((fn) => fn());
       void u2.then((fn) => fn());
       void u3.then((fn) => fn());
+      void u4.then((fn) => fn());
     };
   }, [handleBackupAll, pushToast]);
 
@@ -335,11 +375,27 @@ export function App() {
         watcher={watcher}
         exitWatcher={exitWatcher}
         detectedCount={detectedGames.length}
+        updateInfo={updateInfo}
+        onShowUpdate={() => setShowUpdateBanner(true)}
         t={t}
         onOpenPalette={() => setPaletteOpen(true)}
       />
 
       <main className="min-w-0 flex-1 overflow-y-auto">
+        {updateInfo?.has_update && showUpdateBanner && (
+          <UpdateBanner
+            updateInfo={updateInfo}
+            progress={updateProgress}
+            downloading={updateDownloading}
+            onInstall={() => {
+              void handleInstallUpdate();
+            }}
+            onOpenNotes={() => {
+              void api.openExternalUrl(updateInfo.release_url);
+            }}
+            onDismiss={() => setShowUpdateBanner(false)}
+          />
+        )}
         {view === "dashboard" && (
           <DashboardView
             detectedGames={detectedGames}
@@ -432,9 +488,14 @@ export function App() {
             manifest={manifest}
             logs={logs}
             busy={busy}
+            updateInfo={updateInfo}
             onSaveSettings={handleSaveSettings}
             onSyncManifest={handleSyncManifest}
             onClearLogs={handleClearLogs}
+            onCheckUpdate={handleCheckUpdate}
+            onInstallUpdate={() => {
+              void handleInstallUpdate();
+            }}
           />
         )}
       </main>

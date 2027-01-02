@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { open as openShell } from "@tauri-apps/plugin-shell";
 import type {
   AppSettings,
   AppUpdateInfo,
@@ -65,6 +66,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   guardian_enabled: true,
   detect_steamemu: true,
   custom_scan_roots: [],
+  auto_check_updates: true,
 };
 
 export const api = {
@@ -311,12 +313,24 @@ export const api = {
   clearLogs: () => safeInvoke<void>("clear_logs"),
   checkAppUpdate: () =>
     safeInvoke<AppUpdateInfo>("check_app_update", undefined, {
-      current_version: "1.0.0",
-      latest_version: "1.0.0",
+      current_version: "3.2.0",
+      latest_version: "3.2.0",
       has_update: false,
       release_url: "https://github.com/Henrique1601/GameSaveCraft/releases",
       notes: "",
+      asset_name: null,
+      download_url: null,
+      asset_size: 0,
     }),
+  downloadAndInstallUpdate: (downloadUrl: string, assetName: string) =>
+    safeInvoke<string>("download_and_install_update", { downloadUrl, assetName }),
+  openExternalUrl: async (url: string) => {
+    if (isTauri()) {
+      await openShell(url);
+    } else {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  },
   pickFolder: async (title = "Select Folder"): Promise<string | null> => {
     if (!isTauri()) return null;
     const selected = await open({ directory: true, multiple: false, title });

@@ -225,6 +225,7 @@ pub fn run() {
             commands::get_logs,
             commands::clear_logs,
             commands::check_app_update,
+            commands::download_and_install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running GameSaveCraft");

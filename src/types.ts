@@ -195,6 +195,7 @@ export interface AppSettings {
   guardian_enabled: boolean;
   detect_steamemu: boolean;
   custom_scan_roots?: string[];
+  auto_check_updates?: boolean;
 }
 
 export interface TaskLogEntry {
@@ -263,6 +264,15 @@ export interface AppUpdateInfo {
   has_update: boolean;
   release_url: string;
   notes: string;
+  asset_name?: string | null;
+  download_url?: string | null;
+  asset_size?: number;
+}
+
+export interface UpdateDownloadProgress {
+  downloaded_bytes: number;
+  total_bytes: number;
+  percent: number;
 }
 
 export interface SaveHealthReport {

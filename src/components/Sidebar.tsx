@@ -9,7 +9,13 @@ import {
   Settings2,
   ShieldCheck,
 } from "lucide-react";
-import type { ExitWatcherStatus, GameplayWatcherStatus, ManifestStatus, ViewId } from "../types";
+import type {
+  AppUpdateInfo,
+  ExitWatcherStatus,
+  GameplayWatcherStatus,
+  ManifestStatus,
+  ViewId,
+} from "../types";
 import type { Translations } from "../lib/i18n";
 
 interface SidebarProps {
@@ -19,6 +25,8 @@ interface SidebarProps {
   watcher: GameplayWatcherStatus;
   exitWatcher: ExitWatcherStatus;
   detectedCount: number;
+  updateInfo: AppUpdateInfo | null;
+  onShowUpdate: () => void;
   t: Translations;
   onOpenPalette: () => void;
 }
@@ -41,6 +49,8 @@ export function Sidebar({
   watcher,
   exitWatcher,
   detectedCount,
+  updateInfo,
+  onShowUpdate,
   t,
   onOpenPalette,
 }: SidebarProps) {
@@ -57,7 +67,7 @@ export function Sidebar({
           <div className="truncate text-[13px] font-semibold tracking-tight text-zinc-100">
             GameSaveCraft
           </div>
-          <div className="tnum text-[10px] font-medium text-zinc-500">v3.1 · MIT</div>
+          <div className="tnum text-[10px] font-medium text-zinc-500">v3.2 · MIT</div>
         </div>
       </div>
 
@@ -113,6 +123,15 @@ export function Sidebar({
 
       {/* Live Status Footer */}
       <div className="space-y-1.5 border-t border-white/[0.075] p-3">
+        {updateInfo?.has_update && (
+          <button
+            onClick={onShowUpdate}
+            className="flex w-full items-center gap-2 rounded-md border border-emerald-500/25 bg-emerald-500/[0.08] px-2.5 py-1.5 text-[11px] font-medium text-emerald-300 transition hover:bg-emerald-500/[0.14]"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            <span className="truncate">Atualização v{updateInfo.latest_version}</span>
+          </button>
+        )}
         {exitWatcher.active && (
           <div className="flex items-center gap-2 rounded-md border border-white/[0.075] bg-[#141417] px-2.5 py-1.5 text-[11px] text-zinc-300">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
